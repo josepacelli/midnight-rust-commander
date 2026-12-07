@@ -1,0 +1,56 @@
+export default {
+  nav: { how: 'Como funciona', shots: 'Telas', features: 'Recursos', compare: 'Comparar', install: 'Instalar', github: 'GitHub', theme: 'Alternar tema', lang: 'Mudar idioma' },
+  hero: {
+    title: 'O Midnight Commander, reescrito em Rust.',
+    sub: 'Gerenciador de arquivos de dois painéis, agora com interface gráfica. Teclas F1–F10, SCP/SSH e três visuais. Gratuito, open source, para macOS, Linux e Windows.',
+    download: 'Baixar para macOS',
+    source: 'Ver no GitHub',
+    alt: 'Midnight Rust Commander com dois painéis lado a lado no visual nativo escuro',
+    platforms: 'macOS · Linux · Windows',
+    badge: 'Rust · GPL-3.0',
+  },
+  how: {
+    title: 'Como funciona',
+    lead: 'É uma reescrita do Midnight Commander, o clássico de terminal em C. A ideia continua a mesma: dois painéis, o teclado no comando. O que muda é o resto: um único binário Rust com interface gráfica nativa em vez de ncurses.',
+    steps: [
+      { t: 'Dois painéis, teclado primeiro', d: 'Navegue, marque com Insert, + e *, e use F5 e F6 para copiar e mover entre os painéis. O mouse também funciona: arraste de um lado para o outro.' },
+      { t: 'Trabalho pesado em segundo plano', d: 'Copiar, mover, apagar e compactar rodam em threads, com progresso, velocidade, pausa e resolução de conflitos. A interface nunca trava.' },
+      { t: 'SSH sem biblioteca', d: 'A conexão remota usa o ssh e o scp do próprio sistema e lê o seu ~/.ssh/config. O servidor aparece num painel, como uma pasta local.' },
+    ],
+  },
+  shots: { title: 'Telas', lead: 'Capturas reais do aplicativo.', one: 'Menu Arquivo aberto: cada ação mostra o atalho de teclado ao lado.', alt: 'Painéis do Midnight Rust Commander' },
+  features: {
+    title: 'Recursos',
+    items: [
+      { t: 'Três visuais', d: 'Nativo escuro (padrão), Moderno, com barra lateral, e Clássico, o azul de terminal.' },
+      { t: 'Barra F1–F10 completa', d: 'Ajuda, menu do usuário, visualizador texto e hexadecimal, editor, copiar, mover, nova pasta, excluir, menu e sair.' },
+      { t: 'Seleção avançada', d: 'Insert, Espaço, Shift+clique, Cmd/Ctrl+clique, + e - por padrão, * para inverter. Funciona até com teclado externo no Mac.' },
+      { t: 'ZIP e TAR.GZ', d: 'Compacte e extraia sem sair dos painéis.' },
+      { t: 'SCP / SSH', d: 'Perfis salvos, chave ou senha, edição remota e transferência entre a máquina e o servidor.' },
+      { t: 'Ferramentas', d: 'Busca de arquivos, favoritos, comparação de pastas, chmod, links simbólicos e linha de comando com histórico.' },
+    ],
+  },
+  compare: {
+    title: 'Comparar',
+    lead: 'Contra o Midnight Commander original e o gerenciador que vem com o sistema.',
+    cols: ['Midnight Rust Commander', 'Midnight Commander', 'Finder / Explorer'],
+    rows: [
+      ['Interface gráfica', 'Sim', 'Não, terminal', 'Sim'],
+      ['Dois painéis e F1–F10', 'Sim', 'Sim', 'Não'],
+      ['SCP/SSH integrado', 'Sim', 'Sim', 'Não'],
+      ['macOS, Linux e Windows', 'Sim', 'Unix', 'Um por sistema'],
+      ['Open source', 'GPL-3.0', 'GPL', 'Não'],
+    ],
+  },
+  install: {
+    title: 'Instalar',
+    lead: 'No macOS, baixe o instalador. Em Linux e Windows, compile com o Rust.',
+    mac: 'macOS',
+    macD: 'Baixe o .pkg na página de releases e abra. O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha Abrir.',
+    macBtn: 'Baixar o .pkg',
+    other: 'Linux e Windows',
+    otherD: 'Instale o Rust em rustup.rs e compile. No Linux, instale antes as bibliotecas de janela (libxkbcommon, wayland, gtk3).',
+    args: 'Para abrir já em duas pastas:',
+  },
+  footer: { license: 'Licença GPL-3.0, como o projeto original.', by: 'Projeto independente de', source: 'Código-fonte' },
+}

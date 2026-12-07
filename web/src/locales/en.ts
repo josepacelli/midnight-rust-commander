@@ -1,0 +1,60 @@
+import type pt from './pt'
+
+const en: typeof pt = {
+  nav: { how: 'How it works', shots: 'Screenshots', features: 'Features', compare: 'Compare', install: 'Install', github: 'GitHub', theme: 'Toggle theme', lang: 'Change language' },
+  hero: {
+    title: 'Midnight Commander, rewritten in Rust.',
+    sub: 'A two-pane file manager, now with a graphical interface. F1–F10 keys, SCP/SSH and three visual styles. Free, open source, for macOS, Linux and Windows.',
+    download: 'Download for macOS',
+    source: 'View on GitHub',
+    alt: 'Midnight Rust Commander showing two panes side by side in the native dark style',
+    platforms: 'macOS · Linux · Windows',
+    badge: 'Rust · GPL-3.0',
+  },
+  how: {
+    title: 'How it works',
+    lead: 'A rewrite of Midnight Commander, the classic C terminal tool. The idea is unchanged: two panes, keyboard in command. Everything else is new: one Rust binary with a native graphical interface instead of ncurses.',
+    steps: [
+      { t: 'Two panes, keyboard first', d: 'Browse, mark with Insert, + and *, and use F5 and F6 to copy and move between panes. The mouse works too: drag from one side to the other.' },
+      { t: 'Heavy work in the background', d: 'Copy, move, delete and compress run on threads, with progress, speed, pause and conflict resolution. The interface never freezes.' },
+      { t: 'SSH without a library', d: 'Remote access uses your system’s own ssh and scp and reads your ~/.ssh/config. The server shows up in a pane, like a local folder.' },
+    ],
+  },
+  shots: { title: 'Screenshots', lead: 'Real captures of the app.', one: 'File menu open: every action shows its keyboard shortcut beside it.', alt: 'Midnight Rust Commander panes' },
+  features: {
+    title: 'Features',
+    items: [
+      { t: 'Three visual styles', d: 'Native dark (default), Modern with a sidebar, and Classic, the terminal blue.' },
+      { t: 'Full F1–F10 bar', d: 'Help, user menu, text and hex viewer, editor, copy, move, new folder, delete, menu and quit.' },
+      { t: 'Advanced selection', d: 'Insert, Space, Shift+click, Cmd/Ctrl+click, + and - by pattern, * to invert. Works with external keyboards on the Mac.' },
+      { t: 'ZIP and TAR.GZ', d: 'Compress and extract without leaving the panes.' },
+      { t: 'SCP / SSH', d: 'Saved profiles, key or password, remote editing and transfers between your machine and the server.' },
+      { t: 'Tools', d: 'File search, bookmarks, folder compare, chmod, symlinks and a command line with history.' },
+    ],
+  },
+  compare: {
+    title: 'Compare',
+    lead: 'Against the original Midnight Commander and the file manager that ships with your OS.',
+    cols: ['Midnight Rust Commander', 'Midnight Commander', 'Finder / Explorer'],
+    rows: [
+      ['Graphical interface', 'Yes', 'No, terminal', 'Yes'],
+      ['Two panes and F1–F10', 'Yes', 'Yes', 'No'],
+      ['Built-in SCP/SSH', 'Yes', 'Yes', 'No'],
+      ['macOS, Linux and Windows', 'Yes', 'Unix', 'One per OS'],
+      ['Open source', 'GPL-3.0', 'GPL', 'No'],
+    ],
+  },
+  install: {
+    title: 'Install',
+    lead: 'On macOS, download the installer. On Linux and Windows, build with Rust.',
+    mac: 'macOS',
+    macD: 'Download the .pkg from the releases page and open it. The app is ad-hoc signed: on first launch, right-click it and choose Open.',
+    macBtn: 'Download the .pkg',
+    other: 'Linux and Windows',
+    otherD: 'Install Rust from rustup.rs and build. On Linux, install the windowing libraries first (libxkbcommon, wayland, gtk3).',
+    args: 'To open straight into two folders:',
+  },
+  footer: { license: 'GPL-3.0 license, like the original project.', by: 'Independent project by', source: 'Source code' },
+}
+
+export default en

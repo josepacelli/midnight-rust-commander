@@ -7,3 +7,5 @@ shots/
 /.code-review-graph
 /.impeccable/
 /.idea/
+/web/node_modules
+/web/dist
