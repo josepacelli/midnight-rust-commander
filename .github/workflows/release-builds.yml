@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-packages-${{ github.ref }}
+  group: build-packages-${{ inputs.tag || github.ref }}
   cancel-in-progress: true
 
 env:
