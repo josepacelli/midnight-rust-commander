@@ -35,3 +35,8 @@ UI imediata em egui: um único `App` (`src/app.rs`) guarda todo o estado; `frame
 ## Testes
 
 `src/tests.rs` testa operações de arquivo reais (jobs, glob, `Panel`) em pastas temporárias (`mcgui-test-<pid>-<nome>`); jobs são aguardados via `Progress.finished`. Não há testes de UI — use `--screenshot` para checar visual.
+
+## Git
+
+- Nunca adicionar `Co-Authored-By` (nem outra linha de coautoria/atribuição ao Claude) em mensagens de commit ou descrições de PR.
+- Commits neste ambiente falham na assinatura GPG (`Bad CA certificate`); o usuário autorizou `git commit --no-gpg-sign`.
