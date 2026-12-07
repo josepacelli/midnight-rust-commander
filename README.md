@@ -49,6 +49,26 @@ No **Linux** e no **Windows**, o mesmo comando `cargo build --release` gera o ex
 midnight-rust-commander [pasta_esquerda] [pasta_direita]
 ```
 
+## Downloads (releases)
+
+Binários prontos na [página de releases](https://github.com/josepacelli/midnight-rust-commander/releases/latest):
+
+| Sistema | Arquivo |
+|---|---|
+| macOS | `Midnight-Rust-Commander-<versão>.pkg` |
+| Linux (amd64 / arm64) | `midnight-rust-commander_<versão>_amd64.deb` / `_arm64.deb` |
+| Windows (x64 / arm64) | `midnight-rust-commander_windows-x64-<versão>.zip` / `windows-arm64-<versão>.zip` |
+
+Todos os artefatos gerados ficam em `packaging/output/`:
+
+```bash
+./packaging/macos/build-pkg-output.sh      # .pkg do macOS (só no macOS)
+./packaging/linux/build-deb.sh [amd64|arm64]  # .deb (requer Docker)
+./packaging/linux/build-windows.sh [x64|arm64|all]  # .zip com .exe (requer Docker)
+```
+
+Linux e Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
+
 ## Instalador nativo para macOS (`.pkg`)
 
 Para compilar o aplicativo otimizado, montar o pacote `Midnight Rust Commander.app` com ícone em alta resolução e gerar o instalador `Midnight Rust Commander.pkg` (que instala em `/Applications`):
