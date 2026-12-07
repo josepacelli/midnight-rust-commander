@@ -261,7 +261,112 @@ impl App {
         x
     }
 
+    /// Menu suspenso no estilo gráfico (temas Nativo e Moderno): fonte proporcional,
+    /// cantos arredondados e as cores do próprio tema, em vez da caixa de terminal.
+    fn draw_dropdown_gui(&mut self, ctx: &egui::Context, menubar: Rect) {
+        let Some((mi, sel)) = self.menu else { return };
+        let items = self.menu_items(mi);
+        let t = self.theme;
+        let native = self.cfg.theme == ThemeKind::Native;
+        let font = FontId::proportional(14.0);
+        let key_font = FontId::proportional(13.0);
+        let (bg, stroke_c, fg, key_fg, sel_bg, sel_fg, sep_c) = if native {
+            (t.dialog_bg, Color32::from_gray(78), t.dialog_fg, Color32::from_gray(150), t.cursor_bg, Color32::WHITE, Color32::from_gray(80))
+        } else {
+            (Color32::WHITE, Color32::from_rgb(205, 209, 215), t.panel_fg, Color32::from_rgb(120, 124, 132), Color32::from_rgb(196, 212, 238), t.panel_fg, Color32::from_rgb(222, 225, 230))
+        };
+        let row_h = 26.0;
+        let sep_h = 9.0;
+        let pad = 5.0;
+        // largura = maior rótulo + maior atalho
+        let (lw, kw) = ctx.fonts_mut(|f| {
+            let mut lw = 0.0f32;
+            let mut kw = 0.0f32;
+            for it in &items {
+                if let MenuItem::Item { label, key, .. } = it {
+                    lw = lw.max(f.layout_no_wrap(format!("✓ {label}"), font.clone(), Color32::WHITE).size().x);
+                    if !key.is_empty() {
+                        kw = kw.max(f.layout_no_wrap(key.to_string(), key_font.clone(), Color32::WHITE).size().x);
+                    }
+                }
+            }
+            (lw, kw)
+        });
+        let w = lw + if kw > 0.0 { kw + 32.0 } else { 0.0 } + 24.0 + pad * 2.0;
+        let h = items.iter().map(|i| if matches!(i, MenuItem::Sep) { sep_h } else { row_h }).sum::<f32>() + pad * 2.0;
+        let screen = ctx.content_rect();
+        let mut x = self.menu_title_x(&Metrics { font: font.clone(), cw: 8.0, rh: row_h }, menubar, mi);
+        if x + w > screen.right() - 4.0 {
+            x = screen.right() - w - 4.0;
+        }
+        let pos = pos2(x.max(4.0), menubar.bottom() + 2.0);
+        let mut clicked: Option<Action> = None;
+        let mut hover_sel = None;
+        let area = egui::Area::new(egui::Id::new("dropdown")).fixed_pos(pos).order(egui::Order::Foreground).show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let p = ui.painter();
+            let radius = if native { 8.0 } else { 6.0 };
+            p.rect_filled(rect.translate(vec2(0.0, 5.0)).expand(1.0), radius, Color32::from_black_alpha(if native { 90 } else { 40 }));
+            p.rect_filled(rect, radius, bg);
+            p.rect_stroke(rect, radius, Stroke::new(1.0, stroke_c), egui::StrokeKind::Inside);
+            let mut y = rect.top() + pad;
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    MenuItem::Sep => {
+                        let yy = y + sep_h / 2.0;
+                        p.line_segment([pos2(rect.left() + 10.0, yy), pos2(rect.right() - 10.0, yy)], Stroke::new(1.0, sep_c));
+                        y += sep_h;
+                    }
+                    MenuItem::Item { label, key, action, checked } => {
+                        let r = Rect::from_min_size(pos2(rect.left() + pad, y), vec2(w - pad * 2.0, row_h));
+                        let resp = ui.interact(r, egui::Id::new(("menuitem", mi, i)), Sense::click());
+                        if resp.hovered() {
+                            hover_sel = Some(i);
+                        }
+                        let is_sel = sel == i;
+                        if is_sel {
+                            p.rect_filled(r, 4.0, sel_bg);
+                        }
+                        let (tc, kc) = if is_sel { (sel_fg, sel_fg) } else { (fg, key_fg) };
+                        if *checked {
+                            p.text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "✓", font.clone(), tc);
+                        }
+                        p.text(pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, font.clone(), tc);
+                        if !key.is_empty() {
+                            p.text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, *key, key_font.clone(), kc);
+                        }
+                        if resp.clicked() {
+                            clicked = Some(*action);
+                        }
+                        y += row_h;
+                    }
+                }
+            }
+        });
+        if let Some(h) = hover_sel {
+            self.menu = Some((mi, h));
+        }
+        if let Some(a) = clicked {
+            self.menu = None;
+            self.run_action(ctx, a);
+            return;
+        }
+        let menu_rect = area.response.rect;
+        let (any_click, ptr) = ctx.input(|i| (i.pointer.any_click(), i.pointer.interact_pos()));
+        if any_click && self.frame > self.menu_opened_frame + 1 {
+            if let Some(pp) = ptr {
+                if !menu_rect.contains(pp) && !menubar.contains(pp) {
+                    self.menu = None;
+                }
+            }
+        }
+    }
+
     pub fn draw_dropdown(&mut self, ctx: &egui::Context, mt: &Metrics, menubar: Rect) {
+        if matches!(self.cfg.theme, ThemeKind::Native | ThemeKind::Modern) {
+            self.draw_dropdown_gui(ctx, menubar);
+            return;
+        }
         let Some((mi, sel)) = self.menu else { return };
         let items = self.menu_items(mi);
         let t = self.theme;
