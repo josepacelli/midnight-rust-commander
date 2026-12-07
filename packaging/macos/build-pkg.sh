@@ -4,6 +4,13 @@
 
 set -euo pipefail
 
+# IDEs e shells não interativos nem sempre carregam o PATH do rustup
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "Erro: 'cargo' não encontrado. Instale o Rust em https://rustup.rs/" >&2
+    exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
