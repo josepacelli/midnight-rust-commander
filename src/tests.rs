@@ -1,0 +1,406 @@
+//! Testes das operações de arquivo (rodam numa pasta temporária).
+
+use crate::fsutil;
+use crate::jobs::{self, OpKind, Overwrite};
+use crate::panel::{Panel, SortBy};
+use eframe::egui;
+use std::fs;
+use std::path::PathBuf;
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("mcgui-test-{}-{}", std::process::id(), name));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn wait(job: &jobs::Job) -> Vec<String> {
+    for _ in 0..500 {
+        if job.progress.lock().unwrap().finished {
+            return job.progress.lock().unwrap().errors.clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("job não terminou");
+}
+
+#[test]
+fn glob_patterns() {
+    assert!(fsutil::glob_match("*.txt", "a.txt", false));
+    assert!(fsutil::glob_match("*.TXT", "a.txt", false));
+    assert!(!fsutil::glob_match("*.TXT", "a.txt", true));
+    assert!(fsutil::glob_match("*.jpg;*.png", "foto.png", false));
+    assert!(fsutil::glob_match("a?c", "abc", false));
+    assert!(!fsutil::glob_match("a?c", "abbc", false));
+    assert!(fsutil::glob_match("*", "qualquer", false));
+}
+
+#[test]
+fn copy_move_delete() {
+    let base = tmp("ops");
+    let src = base.join("src");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    fs::write(src.join("a.txt"), "olá").unwrap();
+    fs::write(src.join("sub/b.txt"), vec![7u8; 3_000_000]).unwrap();
+    let dst = base.join("dst");
+    fs::create_dir_all(&dst).unwrap();
+    let ctx = egui::Context::default();
+
+    // copiar pasta inteira
+    let job = jobs::start_copy_move(OpKind::Copy, vec![src.clone()], dst.clone(), Overwrite::All, ctx.clone());
+    assert!(wait(&job).is_empty());
+    assert_eq!(fs::read_to_string(dst.join("src/a.txt")).unwrap(), "olá");
+    assert_eq!(fs::metadata(dst.join("src/sub/b.txt")).unwrap().len(), 3_000_000);
+    assert!(src.join("a.txt").exists());
+
+    // copiar com "pular" não sobrescreve
+    fs::write(dst.join("src/a.txt"), "mudado").unwrap();
+    let job = jobs::start_copy_move(OpKind::Copy, vec![src.join("a.txt")], dst.join("src"), Overwrite::Skip, ctx.clone());
+    wait(&job);
+    assert_eq!(fs::read_to_string(dst.join("src/a.txt")).unwrap(), "mudado");
+
+    // renomear (mover para novo nome)
+    let job = jobs::start_copy_move(OpKind::Move, vec![dst.join("src/a.txt")], dst.join("src/c.txt"), Overwrite::All, ctx.clone());
+    assert!(wait(&job).is_empty());
+    assert!(!dst.join("src/a.txt").exists());
+    assert!(dst.join("src/c.txt").exists());
+
+    // mover vários para outra pasta
+    let other = base.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let job = jobs::start_copy_move(OpKind::Move, vec![dst.join("src/c.txt"), dst.join("src/sub")], other.clone(), Overwrite::All, ctx.clone());
+    assert!(wait(&job).is_empty());
+    assert!(other.join("c.txt").exists() && other.join("sub/b.txt").exists());
+
+    // não copia uma pasta para dentro dela mesma
+    let job = jobs::start_copy_move(OpKind::Copy, vec![other.clone()], other.join("sub"), Overwrite::All, ctx.clone());
+    assert!(!wait(&job).is_empty());
+
+    // mover um arquivo sobre uma pasta de mesmo nome não apaga a pasta
+    fs::create_dir_all(other.join("x")).unwrap();
+    fs::write(other.join("x/dentro.txt"), "não apagar").unwrap();
+    fs::write(base.join("x"), "arquivo").unwrap();
+    let job = jobs::start_copy_move(OpKind::Move, vec![base.join("x")], other.clone(), Overwrite::All, ctx.clone());
+    assert!(!wait(&job).is_empty());
+    assert!(other.join("x/dentro.txt").exists());
+    assert!(base.join("x").exists());
+
+    // apagar permanentemente
+    let job = jobs::start_delete(vec![other.clone()], false, ctx.clone());
+    assert!(wait(&job).is_empty());
+    assert!(!other.exists());
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+#[test]
+fn panel_listing_and_marks() {
+    let base = tmp("panel");
+    fs::create_dir_all(base.join("pasta")).unwrap();
+    fs::write(base.join("b.txt"), "12345").unwrap();
+    fs::write(base.join("a.md"), "1").unwrap();
+    fs::write(base.join(".oculto"), "").unwrap();
+    let mut p = Panel::new(base.clone());
+    let names: Vec<String> = p.entries.iter().map(|e| e.name.clone()).collect();
+    assert_eq!(names, vec!["..", "pasta", "a.md", "b.txt"]);
+    p.show_hidden = true;
+    p.reload();
+    assert!(p.entries.iter().any(|e| e.name == ".oculto"));
+    p.mark_pattern("*.txt", true, false);
+    assert!(p.marked.contains("b.txt") && p.marked.len() == 1);
+    p.invert_marks();
+    assert!(!p.marked.contains("b.txt") && p.marked.contains("a.md"));
+    p.sort = SortBy::Size;
+    p.resort();
+    let files: Vec<String> = p.entries.iter().filter(|e| !e.is_dir).map(|e| e.name.clone()).collect();
+    assert_eq!(files[0], "b.txt");
+    p.quick_search = Some("pa".into());
+    p.quick_search_find(false);
+    assert_eq!(p.current().unwrap().name, "pasta");
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+#[test]
+#[ignore]
+fn trash_real() {
+    let base = tmp("trash");
+    let f = base.join(format!("mcgui-lixeira-teste-{}.txt", std::process::id()));
+    fs::write(&f, "teste").unwrap();
+    fsutil::move_to_trash(&f).unwrap();
+    assert!(!f.exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+#[test]
+fn zip_roundtrip_and_selection() {
+    let base = tmp("zip");
+    let src = base.join("proj");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    fs::write(src.join("a.txt"), "conteúdo A").unwrap();
+    fs::write(src.join("sub/b.bin"), vec![1u8; 200_000]).unwrap();
+    let ctx = egui::Context::default();
+    let archive = base.join("proj.zip");
+    let job = jobs::start_compress(vec![src.clone()], archive.clone(), jobs::ArchiveFormat::Zip, ctx.clone());
+    assert!(wait(&job).is_empty());
+    assert!(archive.exists());
+    let out = base.join("out");
+    let job = jobs::start_extract(archive.clone(), out.clone(), Overwrite::All, ctx.clone());
+    assert!(wait(&job).is_empty());
+    assert_eq!(fs::read_to_string(out.join("proj/a.txt")).unwrap(), "conteúdo A");
+    assert_eq!(fs::metadata(out.join("proj/sub/b.bin")).unwrap().len(), 200_000);
+    assert_eq!(jobs::archive_stem("x.tar.gz"), "x");
+    assert!(jobs::archive_kind("a.TGZ").is_some() && jobs::archive_kind("a.txt").is_none());
+
+    // seleção inclui pastas; intervalo e inverter
+    let mut p = Panel::new(base.clone());
+    let n = p.entries.len();
+    p.mark_range(0, n - 1, true);
+    assert_eq!(p.marked.len(), n - 1); // ".." nunca é marcado
+    assert!(p.marked.contains("proj") && p.marked.contains("out"));
+    p.invert_marks();
+    assert!(p.marked.is_empty());
+    p.mark_all();
+    assert_eq!(p.marked.len(), n - 1);
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+#[test]
+fn pause_and_skip() {
+    let base = tmp("pause");
+    fs::write(base.join("grande.bin"), vec![3u8; 8_000_000]).unwrap();
+    fs::write(base.join("pequeno.txt"), "x").unwrap();
+    let dst = base.join("dst");
+    fs::create_dir_all(&dst).unwrap();
+    let ctx = egui::Context::default();
+    let mut job = jobs::start_copy_move(OpKind::Copy, vec![base.join("grande.bin"), base.join("pequeno.txt")], dst.clone(), Overwrite::All, ctx);
+    job.set_paused(true);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert!(!job.progress.lock().unwrap().finished);
+    job.skip.store(true, std::sync::atomic::Ordering::Relaxed);
+    job.set_paused(false);
+    assert!(wait(&job).is_empty());
+    assert!(dst.join("pequeno.txt").exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+/// Simula o mouse arrastando um arquivo de um painel para o outro (nos dois sentidos,
+/// nos três visuais) e confere que abre a cópia para a pasta do outro painel.
+#[test]
+fn drag_between_panels() {
+    use crate::app::{App, Modal};
+    use crate::theme::ThemeKind;
+    let base = tmp("drag");
+    let left = base.join("esquerda");
+    let right = base.join("direita");
+    fs::create_dir_all(&left).unwrap();
+    fs::create_dir_all(&right).unwrap();
+    fs::write(left.join("da_esquerda.txt"), "L").unwrap();
+    fs::write(right.join("da_direita.txt"), "R").unwrap();
+
+    for theme in [ThemeKind::Native, ThemeKind::Modern, ThemeKind::Classic] {
+        let ctx = egui::Context::default();
+        let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+        app.set_theme(&ctx, theme);
+        app.panels[0].chdir(left.clone());
+        app.panels[1].chdir(right.clone());
+        let mut time = 0.0;
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            out.textures_delta.clear();
+        };
+        for (from, to, name, dest) in [(0usize, 1usize, "da_esquerda.txt", &right), (1, 0, "da_direita.txt", &left)] {
+            app.modal = Modal::None;
+            frame(&mut app, vec![]);
+            frame(&mut app, vec![]);
+            let i = app.panels[from].entries.iter().position(|e| e.name == name).unwrap();
+            let start = app.row_rect(from, i).expect("linha visível").center();
+            let end = app.geom[to].rect.center();
+            let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(&mut app, vec![egui::Event::PointerMoved(start)]);
+            frame(&mut app, vec![btn(start, true)]);
+            for k in 1..=10 {
+                let p = start + (end - start) * (k as f32 / 10.0);
+                frame(&mut app, vec![egui::Event::PointerMoved(p)]);
+            }
+            assert!(app.drag.is_some(), "{theme:?}: arrasto não começou");
+            frame(&mut app, vec![btn(end, false)]);
+            frame(&mut app, vec![]);
+            match &app.modal {
+                Modal::CopyMove { kind, items, dest: d, .. } => {
+                    assert!(*kind == OpKind::Copy, "{theme:?}");
+                    assert_eq!(items, &vec![app.panels[from].path.join(name)]);
+                    assert_eq!(PathBuf::from(d), *dest, "{theme:?}");
+                }
+                _ => panic!("{theme:?}: soltar no outro painel não abriu a cópia ({from}->{to})"),
+            }
+            // Confirma com Enter e espera a cópia terminar de verdade.
+            frame(&mut app, vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+            frame(&mut app, vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }]);
+            for _ in 0..200 {
+                if dest.join(name).exists() && app.job.is_none() { break; }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                frame(&mut app, vec![]);
+            }
+            assert!(dest.join(name).exists(), "{theme:?}: arquivo não foi copiado para {dest:?}");
+            assert!(app.panels[from].path.join(name).exists(), "cópia não deve apagar o original");
+            let _ = fs::remove_file(dest.join(name));
+        }
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+
+#[test]
+fn plus_minus_and_insert_selection() {
+    use crate::app::{App, Modal};
+    use crate::theme::ThemeKind;
+    use eframe::egui;
+
+    let base = tmp("plus-minus-insert");
+    let dir = base.join("painel");
+    fs::create_dir_all(dir.join("pasta_a")).unwrap();
+    fs::write(dir.join("foto.png"), b"png").unwrap();
+    fs::write(dir.join("texto.txt"), b"txt").unwrap();
+
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+    app.set_theme(&ctx, ThemeKind::Native);
+    app.panels[0].chdir(dir.clone());
+    app.active = 0;
+
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+        time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+        out.textures_delta.clear();
+    };
+    let key_ev = |key: egui::Key, shift: bool| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers { shift, ..egui::Modifiers::NONE },
+    };
+
+    frame(&mut app, vec![]);
+
+    // 1. Mesmo com o cursor inicialmente em "..", Insert já marca o primeiro item real (pasta_a)
+    assert_eq!(app.panels[0].cursor, 0);
+    frame(&mut app, vec![key_ev(egui::Key::Insert, false)]);
+    assert!(app.panels[0].marked.contains("pasta_a"), "Insert a partir de '..' já deve marcar a primeira pasta");
+    let dir_idx = app.panels[0].entries.iter().position(|e| e.name == "pasta_a").unwrap();
+    let file_idx = app.panels[0].cursor;
+    let file_name = app.panels[0].entries[file_idx].name.clone();
+    frame(&mut app, vec![key_ev(egui::Key::Help, false)]);
+    assert!(app.panels[0].marked.contains(&file_name), "Help/Insert no Mac deve marcar arquivo");
+    app.panels[0].cursor = dir_idx;
+    frame(&mut app, vec![key_ev(egui::Key::Insert, false)]);
+    assert!(!app.panels[0].marked.contains("pasta_a"), "Insert novamente deve desmarcar pasta");
+    app.panels[0].marked.clear();
+
+    // 2. '+' abre a tela de selecionar tipos; escolhendo *.png marca foto.png
+    frame(&mut app, vec![key_ev(egui::Key::Equals, true), egui::Event::Text("+".into())]);
+    match &mut app.modal {
+        Modal::Pattern { select, pattern, .. } => {
+            assert!(*select, "+ deve abrir tela de selecionar");
+            *pattern = "*.png".into();
+        }
+        other => panic!("esperava Modal::Pattern ao pressionar +, obteve {}", !other.is_none()),
+    }
+    frame(&mut app, vec![key_ev(egui::Key::Enter, false)]);
+    assert!(app.panels[0].marked.contains("foto.png"));
+    assert!(!app.panels[0].marked.contains("texto.txt"));
+
+    // 3. '-' (mesmo com Shift ainda pressionado ou tecla Minus simples) abre a tela de desmarcar
+    frame(&mut app, vec![key_ev(egui::Key::Minus, true), egui::Event::Text("_".into())]);
+    match &app.modal {
+        Modal::Pattern { select, .. } => assert!(!*select, "- deve abrir tela de desmarcar"),
+        _ => panic!("esperava Modal::Pattern de desmarcar ao pressionar -"),
+    }
+    frame(&mut app, vec![key_ev(egui::Key::Enter, false)]);
+    assert!(app.panels[0].marked.is_empty(), "- confirmado deve desmarcar");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+#[test]
+fn ssh_panel_and_dialog() {
+    use crate::app::{Action, App, Modal};
+    use crate::fsutil::Entry;
+    use crate::ssh::{SshProfile, SshSession, posix_quote};
+    use crate::theme::ThemeKind;
+    use eframe::egui;
+    use std::sync::Arc;
+
+    assert_eq!(posix_quote("/pasta com espaco/it's"), "'/pasta com espaco/it'\\''s'");
+
+    let base = tmp("ssh-panel");
+    fs::create_dir_all(base.join("local_dir")).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+    app.set_theme(&ctx, ThemeKind::Native);
+    app.panels[1].chdir(base.join("local_dir"));
+
+    // Abrir gerenciador WinSCP para o painel direito
+    app.run_action(&ctx, Action::SshConnect(1));
+    match &app.modal {
+        Modal::SshConnect(dlg) => assert_eq!(dlg.side, 1),
+        _ => panic!("Action::SshConnect deve abrir Modal::SshConnect"),
+    }
+    app.modal = Modal::None;
+
+    // Simular ativação de sessão remota e retorno ao desconectar
+    let prof = SshProfile {
+        name: "Prod".into(),
+        host: "10.0.0.5".into(),
+        port: 2222,
+        user: "deploy".into(),
+        remote_path: "/var/www".into(),
+        key_path: String::new(),
+        accept_new_host: true,
+    };
+    assert_eq!(prof.authority(), "deploy@10.0.0.5:2222");
+    let sess = Arc::new(SshSession::new(prof, None));
+    let remote_entries = vec![Entry {
+        name: "index.html".into(),
+        path: PathBuf::from("/var/www/index.html"),
+        is_dir: false,
+        is_link: false,
+        link_target: None,
+        is_exec: false,
+        size: 1024,
+        modified: None,
+        mode: 0o644,
+        is_parent: false,
+        dir_size: None,
+    }];
+    app.panels[1].activate_ssh(sess, "/var/www".into(), remote_entries, Some((10_000_000, 50_000_000)));
+    assert!(app.panels[1].is_remote());
+    assert_eq!(app.panels[1].display_path(), "ssh://deploy@10.0.0.5:2222/var/www");
+    assert!(app.panels[1].entries.iter().any(|e| e.name == "index.html"));
+
+    app.run_action(&ctx, Action::SshDisconnect(1));
+    assert!(!app.panels[1].is_remote());
+
+    let _ = fs::remove_dir_all(&base);
+}

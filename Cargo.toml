@@ -1,0 +1,36 @@
+[package]
+name = "midnight-rust-commander"
+version = "0.1.0"
+edition = "2024"
+description = "Midnight Rust Commander — gerenciador de arquivos de dois painéis, multiplataforma (macOS, Linux, Windows)"
+
+[[bin]]
+name = "midnight-rust-commander"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.38"
+winit = "0.30"
+image = { version = "0.25", default-features = false, features = ["png"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSEvent", "block2"] }
+block2 = "0.6.2"
+
+[profile.release]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
