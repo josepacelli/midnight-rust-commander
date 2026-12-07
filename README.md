@@ -7,6 +7,32 @@
 
 Gerenciador de arquivos gráfico de dois painéis escrito em **Rust** (`eframe` / `egui`), pensado para rodar em **macOS**, **Linux** e **Windows**.
 
+## Instalação (releases)
+
+Binários prontos na [página de releases](https://github.com/josepacelli/midnight-rust-commander/releases/latest):
+
+| Sistema | Arquivo |
+|---|---|
+| macOS | `Midnight-Rust-Commander-<versão>.pkg` |
+| Linux (amd64 / arm64) | `midnight-rust-commander_<versão>_amd64.deb` / `_arm64.deb` |
+| Windows (x64 / arm64) | `midnight-rust-commander_windows-x64-<versão>.zip` / `windows-arm64-<versão>.zip` |
+
+Todos os artefatos gerados ficam em `packaging/output/`:
+
+```bash
+./packaging/macos/build-pkg-output.sh      # .pkg do macOS (só no macOS)
+./packaging/linux/build-deb.sh [amd64|arm64]  # .deb (requer Docker)
+./packaging/linux/build-windows.sh [x64|arm64|all]  # .zip com .exe (requer Docker)
+```
+
+Linux e Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
+
+Como instalar:
+
+- **macOS:** abra o `.pkg` (instala em `/Applications`). O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha **Abrir**.
+- **Linux:** `sudo apt install ./midnight-rust-commander_<versão>_amd64.deb`
+- **Windows:** extraia o `.zip` e execute o `midnight-rust-commander.exe`.
+
 ## Funcionalidades principais
 
 - **Dois painéis lado a lado** com navegação rápida por teclado e mouse, ordenação, filtros, visualização rápida e painel de informações.
@@ -48,26 +74,6 @@ No **Linux** e no **Windows**, o mesmo comando `cargo build --release` gera o ex
 ```bash
 midnight-rust-commander [pasta_esquerda] [pasta_direita]
 ```
-
-## Downloads (releases)
-
-Binários prontos na [página de releases](https://github.com/josepacelli/midnight-rust-commander/releases/latest):
-
-| Sistema | Arquivo |
-|---|---|
-| macOS | `Midnight-Rust-Commander-<versão>.pkg` |
-| Linux (amd64 / arm64) | `midnight-rust-commander_<versão>_amd64.deb` / `_arm64.deb` |
-| Windows (x64 / arm64) | `midnight-rust-commander_windows-x64-<versão>.zip` / `windows-arm64-<versão>.zip` |
-
-Todos os artefatos gerados ficam em `packaging/output/`:
-
-```bash
-./packaging/macos/build-pkg-output.sh      # .pkg do macOS (só no macOS)
-./packaging/linux/build-deb.sh [amd64|arm64]  # .deb (requer Docker)
-./packaging/linux/build-windows.sh [x64|arm64|all]  # .zip com .exe (requer Docker)
-```
-
-Linux e Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
 
 ## Instalador nativo para macOS (`.pkg`)
 
