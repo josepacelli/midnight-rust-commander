@@ -194,6 +194,25 @@ impl App {
                 });
                 !close
             }
+            Modal::Update { tag, url } => {
+                let (tag, url) = (tag.clone(), url.clone());
+                let mut close = esc;
+                self.show(ctx, "update", false, 520.0, |ui| {
+                    Self::title(ui, "Nova versão disponível");
+                    ui.vertical_centered(|ui| {
+                        ui.label(format!("A versão {} está disponível (você usa a {}).", tag, env!("CARGO_PKG_VERSION")));
+                        ui.add_space(8.0);
+                        if ui.button(b("Abrir página de download")).clicked() {
+                            let _ = crate::fsutil::open_default(std::path::Path::new(&url));
+                            close = true;
+                        }
+                        if ui.button(b("Depois")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                !close
+            }
             Modal::Message { title, text, error } => {
                 let mut close = esc || enter;
                 let (title, text, error) = (title.clone(), text.clone(), *error);
@@ -990,6 +1009,7 @@ impl App {
                         ui.label(RichText::new("Comportamento").strong());
                         ui.checkbox(&mut cfg.lynx_motion, "Setas ←/→ navegam pastas");
                         ui.checkbox(&mut cfg.show_hints, "Mostrar dicas");
+                        ui.checkbox(&mut cfg.check_updates, "Verificar atualizações ao iniciar");
                         ui.checkbox(&mut cfg.save_on_exit, "Salvar ao sair");
                     });
                     ui.add_space(8.0);

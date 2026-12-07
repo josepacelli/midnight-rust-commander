@@ -44,6 +44,8 @@ pub struct Config {
     pub external_editor: bool,
     pub external_viewer: bool,
     pub save_on_exit: bool,
+    /// Verifica nova versão no GitHub ao iniciar.
+    pub check_updates: bool,
     pub show_hints: bool,
     pub hotlist: Vec<PathBuf>,
     pub cmd_history: Vec<String>,
@@ -88,6 +90,7 @@ impl Default for Config {
             external_editor: false,
             external_viewer: false,
             save_on_exit: true,
+            check_updates: true,
             show_hints: true,
             hotlist,
             cmd_history: vec![],

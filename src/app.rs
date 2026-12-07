@@ -49,6 +49,7 @@ pub enum Action {
     Config,
     SaveSetup,
     About,
+    CheckUpdates,
     SetMode(usize, ListMode),
     SortDialog(usize),
     Filter(usize),
@@ -159,6 +160,7 @@ pub enum Modal {
     None,
     Help,
     About,
+    Update { tag: String, url: String },
     Message { title: String, text: String, error: bool },
     ConfirmDelete { items: Vec<PathBuf>, to_trash: bool },
     ConfirmQuit,
@@ -239,6 +241,8 @@ pub struct App {
     pub hint_index: usize,
     pub hint_time: f64,
     pub screenshot: Option<PathBuf>,
+    /// Verificação de versão em andamento; o `bool` indica se foi pedida pelo usuário.
+    pub update_rx: Option<(std::sync::mpsc::Receiver<Result<crate::updates::ReleaseInfo, String>>, bool)>,
     pub frame: u64,
     pub shot_requested: bool,
     pub flash: Option<(String, f64)>,
@@ -250,7 +254,11 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> App {
-        App::with_ctx(&cc.egui_ctx, screenshot)
+        let mut app = App::with_ctx(&cc.egui_ctx, screenshot);
+        if app.screenshot.is_none() && app.cfg.check_updates {
+            app.start_update_check(false);
+        }
+        app
     }
 
     pub fn with_ctx(egui_ctx: &egui::Context, screenshot: Option<PathBuf>) -> App {
@@ -316,6 +324,7 @@ impl App {
             hint_index: 0,
             hint_time: 0.0,
             screenshot,
+            update_rx: None,
             frame: 0,
             shot_requested: false,
             flash: None,
@@ -387,6 +396,7 @@ impl App {
         match a {
             Action::Help => self.open_modal(Modal::Help),
             Action::About => self.open_modal(Modal::About),
+            Action::CheckUpdates => self.start_update_check(true),
             Action::UserMenu => self.open_modal(Modal::UserMenu { sel: 0, editing: None }),
             Action::View => self.do_view(),
             Action::Edit => self.do_edit(),
@@ -969,7 +979,39 @@ impl App {
         self.dirsize = Some(DirSizeJob { side: self.active, results, cancel, expected: n });
     }
 
+    /// Inicia a consulta de versão em segundo plano. `manual`: mostra também "já está atualizado" e erros.
+    pub fn start_update_check(&mut self, manual: bool) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::updates::latest_release());
+        });
+        self.update_rx = Some((rx, manual));
+    }
+
+    fn poll_update_check(&mut self) {
+        let Some((rx, manual)) = &self.update_rx else { return };
+        let manual = *manual;
+        let res = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => Err("A verificação foi interrompida.".into()),
+        };
+        self.update_rx = None;
+        match res {
+            Ok(rel) if (manual || matches!(self.modal, Modal::None)) && crate::updates::is_newer(env!("CARGO_PKG_VERSION"), &rel.tag) => {
+                self.open_modal(Modal::Update { tag: rel.tag, url: rel.url });
+            }
+            Ok(_) if manual => self.message("Atualizações", format!("Você já está na versão mais recente ({}).", env!("CARGO_PKG_VERSION")), false),
+            Err(e) if manual => self.message("Atualizações", format!("Não foi possível verificar: {e}"), true),
+            _ => {}
+        }
+    }
+
     pub fn poll_jobs(&mut self, ctx: &egui::Context) {
+        self.poll_update_check();
         // cópia / movimentação / exclusão
         let finished = self.job.as_ref().map(|j| j.progress.lock().unwrap().finished).unwrap_or(false);
         if finished {

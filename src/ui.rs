@@ -123,6 +123,7 @@ impl App {
                 MenuItem::Sep,
                 it("Salvar configuração", "", Action::SaveSetup),
                 it("Ajuda", "F1", Action::Help),
+                it("Verificar atualizações", "", Action::CheckUpdates),
                 it("Sobre", "", Action::About),
             ],
         }

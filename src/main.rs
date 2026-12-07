@@ -21,6 +21,7 @@ mod screens;
 mod ssh;
 mod theme;
 mod ui;
+mod updates;
 mod viewer;
 
 use app::{App, Screen};

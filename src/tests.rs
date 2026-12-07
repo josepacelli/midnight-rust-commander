@@ -428,3 +428,14 @@ fn arquivo_de_senha_nao_segue_symlink_existente() {
     assert_eq!(fs::read_to_string(&alvo).unwrap(), "intacto");
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn compara_versoes() {
+    use crate::updates::is_newer;
+    assert!(is_newer("0.1.2", "v0.1.3"));
+    assert!(is_newer("0.1.9", "0.2.0"));
+    assert!(is_newer("0.9.9", "v1.0.0"));
+    assert!(!is_newer("0.1.3", "v0.1.3"));
+    assert!(!is_newer("0.2.0", "v0.1.9"));
+    assert!(!is_newer("0.1.3", "lixo"));
+}
