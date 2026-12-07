@@ -74,23 +74,21 @@ pub struct SshSession {
     /// Senha mantida apenas em memória durante a sessão (nunca salva em disco).
     pub password: Option<String>,
     pub home_dir: String,
+    /// Pasta privada (0700) da sessão: guarda o socket de multiplexação e o arquivo de senha.
     #[cfg(unix)]
-    control_socket: PathBuf,
+    control_dir: Option<PathBuf>,
 }
 
 impl SshSession {
     pub fn new(profile: SshProfile, password: Option<String>) -> Self {
         #[cfg(unix)]
-        let control_socket = {
-            let id = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
-            PathBuf::from(format!("/tmp/mrc-ssh-{}-{id}", std::process::id()))
-        };
+        let control_dir = create_private_dir();
         SshSession {
             profile,
             password: password.filter(|p| !p.is_empty()),
             home_dir: "/".into(),
             #[cfg(unix)]
-            control_socket,
+            control_dir,
         }
     }
 
@@ -138,13 +136,13 @@ impl SshSession {
         }
 
         #[cfg(unix)]
-        {
+        if let Some(dir) = &self.control_dir {
             args.push("-o".into());
             args.push("ControlMaster=auto".into());
             args.push("-o".into());
             args.push("ControlPersist=10m".into());
             args.push("-o".into());
-            args.push(format!("ControlPath={}", self.control_socket.display()));
+            args.push(format!("ControlPath={}", dir.join("s").display()));
         }
 
         args
@@ -155,7 +153,11 @@ impl SshSession {
         if let Some(pw) = &self.password {
             let exe = std::env::current_exe().map_err(|e| format!("Executável atual indisponível: {e}"))?;
             let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
-            let pw_path = std::env::temp_dir().join(format!("mrc-askpass-{}-{seq}.tmp", std::process::id()));
+            #[cfg(unix)]
+            let base = self.control_dir.clone().unwrap_or_else(std::env::temp_dir);
+            #[cfg(not(unix))]
+            let base = std::env::temp_dir();
+            let pw_path = base.join(format!("mrc-askpass-{}-{seq}.tmp", std::process::id()));
             write_private_file(&pw_path, pw.as_bytes())?;
             cmd.env("SSH_ASKPASS", exe);
             cmd.env("SSH_ASKPASS_REQUIRE", "force");
@@ -394,6 +396,7 @@ for n in os.listdir(\".\"):
         for a in self.common_ssh_args(true) {
             cmd.arg(a);
         }
+        check_scp_remote_path(remote_dest)?;
         cmd.arg("--");
         cmd.arg(local_src);
         cmd.arg(format!("{}:{}", self.profile.ssh_destination(), remote_dest));
@@ -417,6 +420,7 @@ for n in os.listdir(\".\"):
         for a in self.common_ssh_args(true) {
             cmd.arg(a);
         }
+        check_scp_remote_path(&rp)?;
         cmd.arg("--");
         cmd.arg(format!("{}:{}", self.profile.ssh_destination(), rp));
         cmd.arg(local_dest);
@@ -436,18 +440,21 @@ for n in os.listdir(\".\"):
 impl Drop for SshSession {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if self.control_socket.exists() {
-            let _ = Command::new("ssh")
-                .arg("-O")
-                .arg("exit")
-                .arg("-o")
-                .arg(format!("ControlPath={}", self.control_socket.display()))
-                .arg(self.profile.ssh_destination())
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = std::fs::remove_file(&self.control_socket);
+        if let Some(dir) = &self.control_dir {
+            let socket = dir.join("s");
+            if socket.exists() {
+                let _ = Command::new("ssh")
+                    .arg("-O")
+                    .arg("exit")
+                    .arg("-o")
+                    .arg(format!("ControlPath={}", socket.display()))
+                    .arg(self.profile.ssh_destination())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }
@@ -485,14 +492,38 @@ fn clean_ssh_error(err: &str) -> String {
     }
 }
 
-fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
+/// Cria uma pasta nova com permissão 0700 (falha se já existir, evitando pastas
+/// plantadas por outro usuário). Prefere `XDG_RUNTIME_DIR`, que é privado por usuário.
+#[cfg(unix)]
+fn create_private_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
+    for _ in 0..8 {
+        let id = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("mrc-{}-{id}", std::process::id()));
+        if std::fs::DirBuilder::new().mode(0o700).create(&dir).is_ok() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+/// Recusa caminhos remotos com caracteres que o `scp` em modo legado entregaria ao
+/// shell do servidor (injeção de comando).
+pub fn check_scp_remote_path(path: &str) -> Result<(), String> {
+    match path.chars().find(|c| matches!(c, '`' | '$' | ';' | '&' | '|' | '<' | '>' | '\n' | '\r')) {
+        Some(c) => Err(format!("Caminho remoto com caractere não suportado em transferências SCP: {c:?}")),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .write(true)
             .mode(0o600)
             .open(path)
@@ -501,7 +532,9 @@ fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(path, data).map_err(|e| e.to_string())
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().create_new(true).write(true).open(path).map_err(|e| e.to_string())?;
+        f.write_all(data).map_err(|e| e.to_string())
     }
 }
 

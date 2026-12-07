@@ -404,3 +404,27 @@ fn ssh_panel_and_dialog() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn scp_recusa_caminho_remoto_com_injecao() {
+    use crate::ssh::check_scp_remote_path;
+    assert!(check_scp_remote_path("/home/u/foo (1).txt").is_ok());
+    for ruim in ["/x/$(touch y)", "/x/`id`", "/x; rm -rf /", "/x|y", "/x&y", "/x>y", "/x\ny"] {
+        assert!(check_scp_remote_path(ruim).is_err(), "{ruim}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn arquivo_de_senha_nao_segue_symlink_existente() {
+    let dir = std::env::temp_dir().join(format!("mcgui-test-{}-pwlink", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let alvo = dir.join("alvo");
+    fs::write(&alvo, "intacto").unwrap();
+    let link = dir.join("pw.tmp");
+    std::os::unix::fs::symlink(&alvo, &link).unwrap();
+    assert!(crate::ssh::write_private_file(&link, b"segredo").is_err());
+    assert_eq!(fs::read_to_string(&alvo).unwrap(), "intacto");
+    fs::remove_dir_all(&dir).ok();
+}
