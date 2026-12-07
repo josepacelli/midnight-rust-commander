@@ -203,6 +203,12 @@ pub struct DirSizeJob {
     pub expected: usize,
 }
 
+impl Drop for DirSizeJob {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub struct App {
     pub cfg: Config,
     pub theme: Theme,

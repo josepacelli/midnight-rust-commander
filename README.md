@@ -1,0 +1,53 @@
+# Midnight Rust Commander
+
+Gerenciador de arquivos gráfico de dois painéis escrito em **Rust** (`eframe` / `egui`), pensado para rodar em **macOS**, **Linux** e **Windows**.
+
+## Funcionalidades principais
+
+- **Dois painéis lado a lado** com navegação rápida por teclado e mouse, ordenação, filtros, visualização rápida e painel de informações.
+- **Três estilos visuais integrados**:
+  - **Nativo escuro** (padrão, formato clássico do Midnight Commander com visual gráfico moderno)
+  - **Moderno** (barra superior, barra lateral de locais e cartões)
+  - **Clássico** (painéis azuis no estilo tradicional)
+- **Barra completa F1–F10**: Ajuda (`F1`), Menu do usuário (`F2`), Visualizar texto/hexadecimal (`F3`), Editor interno (`F4`), Copiar (`F5`), Renomear/Mover (`F6`), Nova pasta (`F7`), Excluir (`F8`), Menu superior (`F9`) e Sair (`F10`).
+- **Seleção avançada de arquivos e pastas**:
+  - `+` para marcar por padrão/tipo de arquivo e `-` para desmarcar
+  - `*` para inverter a seleção (incluindo pastas)
+  - `Insert` (incluindo teclados externos no Mac, `Fn+Enter` e caixa de seleção com o mouse), `Espaço`, `Shift+Clique` e `Cmd/Ctrl+Clique`
+- **Cópia e movimentação com diálogo detalhado**: barras de progresso do arquivo atual e do total, velocidade, tempo estimado, pausar/continuar, pular arquivo e enviar para segundo plano.
+- **Arrastar e soltar (Drag & Drop)** entre o painel da esquerda e o da direita (nos dois sentidos) e recebendo itens externos; segure `Shift` ao soltar para mover.
+- **Menu de contexto com botão direito** em todas as linhas dos painéis.
+- **Compactação e extração** de arquivos `ZIP` e `TAR.GZ` (`Ctrl+Z` / `Ctrl+Shift+Z`).
+- **Conexão remota SCP / SSH** estilo WinSCP (`Cmd/Ctrl+K` ou botão `SSH` no painel): leitura automática do `~/.ssh/config`, perfis salvos, autenticação por chave ou senha, navegação remota, edição e transferência entre máquina local e servidor.
+- **Ferramentas extras**: busca de arquivos, pastas favoritas, comparação de pastas, alteração de permissões (`chmod`), links simbólicos e linha de comando integrada com histórico.
+
+## Como compilar e executar
+
+Requisitos: [Rust](https://rustup.rs/) instalado.
+
+```bash
+# Executar em modo de desenvolvimento
+cargo run
+
+# Compilar versão otimizada (release)
+cargo build --release
+
+# Executar os testes automatizados
+cargo test
+```
+
+No **Linux** e no **Windows**, o mesmo comando `cargo build --release` gera o executável nativo em `target/release/midnight-rust-commander` (ou `.exe` no Windows).
+
+### Argumentos de linha de comando
+
+```bash
+midnight-rust-commander [pasta_esquerda] [pasta_direita]
+```
+
+## Instalador nativo para macOS (`.pkg`)
+
+Para compilar o aplicativo otimizado, montar o pacote `Midnight Rust Commander.app` com ícone em alta resolução e gerar o instalador `Midnight Rust Commander.pkg` (que instala em `/Applications`):
+
+```bash
+./packaging/macos/build-pkg.sh
+```

@@ -39,6 +39,7 @@ pub enum ListMode {
 }
 
 impl ListMode {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             ListMode::Full => "Lista completa",
