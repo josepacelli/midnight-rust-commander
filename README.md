@@ -3,7 +3,7 @@
 [![Tests](https://github.com/josepacelli/midnight-rust-commander/actions/workflows/tests.yml/badge.svg)](https://github.com/josepacelli/midnight-rust-commander/actions/workflows/tests.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-[Site](https://josepacelli.github.io/midnight-rust-commander/) · Reescrita em Rust do [Midnight Commander](https://github.com/josepacelli/mc), para macOS, Linux e Windows.
+[Site](https://mc-rust.jpmo.dev.br/) · Reescrita em Rust do [Midnight Commander](https://github.com/josepacelli/mc), para macOS, Linux e Windows.
 
 Gerenciador de arquivos gráfico de dois painéis escrito em **Rust** (`eframe` / `egui`), pensado para rodar em **macOS**, **Linux** e **Windows**.
 
