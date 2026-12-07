@@ -847,7 +847,7 @@ fn zip_extract(w: &mut Worker, archive: &Path, dest: &Path) -> Result<(), String
         }
         let mut entry = ar.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else {
-            w.err(format!("{}: caminho inválido, ignorado", entry.name()));
+            w.err(format!("{}: caminho inválido, ignorado", entry.name().unwrap_or_default()));
             continue;
         };
         let out = dest.join(rel);
@@ -867,7 +867,7 @@ fn zip_extract(w: &mut Worker, archive: &Path, dest: &Path) -> Result<(), String
         }
         {
             let mut p = w.progress.lock().unwrap();
-            p.current = entry.name().to_string();
+            p.current = entry.name().unwrap_or_default().to_string();
             p.dest = out.display().to_string();
             p.file_done = 0;
             p.file_total = entry.size();
