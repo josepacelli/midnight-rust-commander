@@ -38,7 +38,8 @@ jobs:
             patch) PA=$((PA+1)) ;;
           esac
           NEW="$MA.$MI.$PA"
-          sed -i "0,/^version = \"$CUR\"/s//version = \"$NEW\"/" Cargo.toml
+          awk -v new="$NEW" '!done && /^version *= *"/ { print "version = \"" new "\""; done=1; next } { print }' Cargo.toml > Cargo.toml.new
+          mv Cargo.toml.new Cargo.toml
           cargo update --workspace
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
