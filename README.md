@@ -27,6 +27,8 @@ Todos os artefatos gerados ficam em `packaging/output/`:
 
 Linux e Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
 
+Nova versão: em **Actions → Nova versão → Run workflow**, escolha `patch`, `minor` ou `major`. O workflow incrementa o `Cargo.toml`/`Cargo.lock`, commita na `main`, cria a tag `v<versão>`, gera os pacotes e publica a release com os 5 arquivos. Pushes na `main` e execuções manuais de **Build packages** só geram artifacts.
+
 Como instalar:
 
 - **macOS:** abra o `.pkg` (instala em `/Applications`). O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha **Abrir**.
