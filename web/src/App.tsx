@@ -123,8 +123,30 @@ function Rows({ items }: { items: { t: string; d: string }[] }) {
   )
 }
 
+const ASSET_KEYS = ['Midnight-Rust-Commander', '_amd64.deb', '_arm64.deb', 'windows-x64', 'windows-arm64']
+
+/** Links diretos da última release; sem rede, os botões levam à página de releases. */
+function useLatestAssets() {
+  const [assets, setAssets] = useState<Record<string, string>>({})
+  useEffect(() => {
+    fetch('https://api.github.com/repos/josepacelli/midnight-rust-commander/releases/latest')
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((rel: { assets: { name: string; browser_download_url: string }[] }) => {
+        const out: Record<string, string> = {}
+        for (const k of ASSET_KEYS) {
+          const a = rel.assets.find((x) => x.name.includes(k))
+          if (a) out[k] = a.browser_download_url
+        }
+        setAssets(out)
+      })
+      .catch(() => {})
+  }, [])
+  return assets
+}
+
 function Sections() {
   const { t } = useTranslation()
+  const assets = useLatestAssets()
   const steps = t('how.steps', { returnObjects: true }) as { t: string; d: string }[]
   const feats = t('features.items', { returnObjects: true }) as { t: string; d: string }[]
   const cols = t('compare.cols', { returnObjects: true }) as string[]
@@ -175,21 +197,31 @@ function Sections() {
 
       <section id="install" className="py-20">
         <Heading title={t('install.title')} lead={t('install.lead')} />
-        <div className="grid gap-10 md:grid-cols-2">
-          <div className="min-w-0">
-            <h3 className="font-heading text-xl font-semibold">{t('install.mac')}</h3>
-            <p className="mt-2 text-muted-foreground">{t('install.macD')}</p>
-            <a href={RELEASES} className="mt-5 inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 font-semibold text-accent-foreground transition-transform hover:-translate-y-0.5"><Download size={16} aria-hidden />{t('install.macBtn')}</a>
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-heading text-xl font-semibold">{t('install.other')}</h3>
-            <p className="mt-2 text-muted-foreground">{t('install.otherD')}</p>
-            <pre className="mt-4 overflow-x-auto rounded-2xl border border-border bg-card p-4 text-sm leading-relaxed"><code>{`git clone ${REPO}.git
+        <div className="grid gap-6 md:grid-cols-3">
+          {([
+            ['mac', [['.pkg', 'Midnight-Rust-Commander']]],
+            ['linux', [['.deb amd64', '_amd64.deb'], ['.deb arm64', '_arm64.deb']]],
+            ['windows', [['.zip x64', 'windows-x64'], ['.zip arm64', 'windows-arm64']]],
+          ] as [string, [string, string][]][]).map(([os, files]) => (
+            <div key={os} className="glass min-w-0 rounded-2xl p-6">
+              <h3 className="font-heading text-xl font-semibold">{t(`install.${os}`)}</h3>
+              <p className="mt-2 text-muted-foreground">{t(`install.${os}D`)}</p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                {files.map(([label, key]) => (
+                  <a key={label} href={assets[key] ?? RELEASES} className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 font-semibold text-accent-foreground transition-transform hover:-translate-y-0.5"><Download size={16} aria-hidden />{label}</a>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-10 min-w-0">
+          <h3 className="font-heading text-xl font-semibold">{t('install.source')}</h3>
+          <p className="mt-2 text-muted-foreground">{t('install.sourceD')}</p>
+          <pre className="mt-4 overflow-x-auto rounded-2xl border border-border bg-card p-4 text-sm leading-relaxed"><code>{`git clone ${REPO}.git
 cd midnight-rust-commander
 cargo run --release`}</code></pre>
-            <p className="mt-4 text-sm text-muted-foreground">{t('install.args')}</p>
-            <pre className="mt-2 overflow-x-auto rounded-2xl border border-border bg-card p-4 text-sm"><code>midnight-rust-commander ~/a ~/b</code></pre>
-          </div>
+          <p className="mt-4 text-sm text-muted-foreground">{t('install.args')}</p>
+          <pre className="mt-2 overflow-x-auto rounded-2xl border border-border bg-card p-4 text-sm"><code>midnight-rust-commander ~/a ~/b</code></pre>
         </div>
       </section>
     </main>
