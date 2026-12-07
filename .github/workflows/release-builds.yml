@@ -1,0 +1,134 @@
+name: Build packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "packaging/**"
+      - ".github/workflows/release-builds.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ./packaging/macos/build-pkg-output.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-macos
+          path: packaging/output/*.pkg
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Dependências do eframe
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev dpkg-dev
+      - run: cargo build --release --locked
+      - name: Gerar .deb
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euxo pipefail
+          VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          BIN=target/release/midnight-rust-commander
+          PKG="$RUNNER_TEMP/pkg"
+          install -Dm755 "$BIN" "$PKG/usr/bin/midnight-rust-commander"
+          "$BIN" --export-icon "$RUNNER_TEMP/icon.png"
+          install -Dm644 "$RUNNER_TEMP/icon.png" "$PKG/usr/share/icons/hicolor/512x512/apps/midnight-rust-commander.png"
+          install -Dm644 /dev/stdin "$PKG/usr/share/applications/midnight-rust-commander.desktop" <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=Midnight Rust Commander
+          Comment=Gerenciador de arquivos de dois painéis
+          Exec=midnight-rust-commander
+          Icon=midnight-rust-commander
+          Terminal=false
+          Categories=Utility;FileManager;
+          DESKTOP
+          mkdir -p "$PKG/DEBIAN"
+          SIZE=$(du -sk "$PKG/usr" | cut -f1)
+          cat > "$PKG/DEBIAN/control" <<CTRL
+          Package: midnight-rust-commander
+          Version: $VERSION
+          Section: utils
+          Priority: optional
+          Architecture: $ARCH
+          Installed-Size: $SIZE
+          Depends: libc6, libxkbcommon0, libgl1, openssh-client
+          Recommends: libwayland-client0, libxkbcommon-x11-0
+          Maintainer: Jose Pacelli <josepacelli@gmail.com>
+          Description: Midnight Rust Commander
+           Gerenciador de arquivos gráfico de dois painéis (estilo Midnight Commander),
+           escrito em Rust com egui.
+          CTRL
+          mkdir -p packaging/output
+          dpkg-deb --root-owner-group --build "$PKG" "packaging/output/midnight-rust-commander_${VERSION}_${ARCH}.deb"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-${{ matrix.arch }}
+          path: packaging/output/*.deb
+          if-no-files-found: error
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: x64, target: x86_64-pc-windows-msvc }
+          - { label: arm64, target: aarch64-pc-windows-msvc }
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Compactar .zip
+        shell: bash
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          mkdir -p packaging/output
+          cd target/${{ matrix.target }}/release
+          7z a "$GITHUB_WORKSPACE/packaging/output/midnight-rust-commander_windows-${{ matrix.label }}-${VERSION}.zip" midnight-rust-commander.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zip-windows-${{ matrix.label }}
+          path: packaging/output/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Criar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Midnight Rust Commander ${GITHUB_REF_NAME#v}" --generate-notes
