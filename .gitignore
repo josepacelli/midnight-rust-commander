@@ -3,3 +3,7 @@ shots/
 .DS_Store
 *.pkg
 *.dmg
+/.claude
+/.code-review-graph
+/.impeccable/
+/.idea/
