@@ -31,9 +31,9 @@ Nova versão: em **Actions → Nova versão → Run workflow**, escolha `patch`,
 
 Como instalar:
 
-- **macOS:** escolha `arm64` (Apple Silicon) ou `intel` e abra o `.pkg` (instala em `/Applications`). O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha **Abrir**.
+- **macOS:** escolha `arm64` (Apple Silicon) ou `intel` e abra o `.pkg` (instala em `/Applications`). O app não é assinado: na primeira abertura o macOS bloqueia. Abra **Ajustes do Sistema → Privacidade e Segurança**, role até o aviso sobre o Midnight Rust Commander e clique em **Abrir mesmo assim**.
 - **Linux:** `sudo apt install ./midnight-rust-commander_<versão>_amd64.deb`
-- **Windows:** extraia o `.zip` e execute o `midnight-rust-commander.exe`.
+- **Windows:** extraia o `.zip` e execute o `midnight-rust-commander.exe`. O `.exe` não é assinado: se o SmartScreen avisar, clique em **Mais informações → Executar assim mesmo**.
 
 ## Funcionalidades principais
 
