@@ -151,5 +151,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag }}
-        run: TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Midnight Rust Commander ${TAG#v}" --generate-notes
