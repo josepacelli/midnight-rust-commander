@@ -1,7 +1,7 @@
 import type pt from './pt'
 
 const en: typeof pt = {
-  nav: { how: 'How it works', shots: 'Screenshots', features: 'Features', compare: 'Compare', install: 'Install', github: 'GitHub', theme: 'Toggle theme', lang: 'Change language' },
+  nav: { top: 'Back to top', sections: 'Page sections', how: 'How it works', shots: 'Screenshots', features: 'Features', compare: 'Compare', install: 'Install', github: 'GitHub', theme: 'Toggle theme', lang: 'Change language' },
   hero: {
     title: 'Midnight Commander, rewritten in Rust.',
     sub: 'A two-pane file manager, now with a graphical interface. F1–F10 keys, SCP/SSH and three visual styles. Free, open source, for macOS, Linux and Windows.',

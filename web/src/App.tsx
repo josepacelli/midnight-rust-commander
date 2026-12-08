@@ -2,6 +2,7 @@ import { Download, Languages, Moon, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Lang } from './i18n'
+import { ScrollUi } from './ScrollUi'
 
 const REPO = 'https://github.com/josepacelli/midnight-rust-commander'
 const RELEASES = `${REPO}/releases/latest`
@@ -244,6 +245,7 @@ export default function App() {
   useGlassPointer()
   return (
     <>
+      <ScrollUi />
       <Header />
       <Hero />
       <Sections />

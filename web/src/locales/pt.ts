@@ -1,5 +1,5 @@
 export default {
-  nav: { how: 'Como funciona', shots: 'Telas', features: 'Recursos', compare: 'Comparar', install: 'Instalar', github: 'GitHub', theme: 'Alternar tema', lang: 'Mudar idioma' },
+  nav: { top: 'Voltar ao topo', sections: 'Seções da página', how: 'Como funciona', shots: 'Telas', features: 'Recursos', compare: 'Comparar', install: 'Instalar', github: 'GitHub', theme: 'Alternar tema', lang: 'Mudar idioma' },
   hero: {
     title: 'O Midnight Commander, reescrito em Rust.',
     sub: 'Gerenciador de arquivos de dois painéis, agora com interface gráfica. Teclas F1–F10, SCP/SSH e três visuais. Gratuito, open source, para macOS, Linux e Windows.',

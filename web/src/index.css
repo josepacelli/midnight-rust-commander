@@ -129,3 +129,42 @@
 .rise { animation: rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) both; }
 .rise-2 { animation-delay: 0.12s; }
 .rise-3 { animation-delay: 0.24s; }
+
+/* Rolagem: barra de progresso no topo, pontos de seção e botão de voltar ao topo. */
+.barra-progresso {
+  --progresso: 0;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 60; height: 3px;
+  background: var(--accent);
+  transform: scaleX(var(--progresso)); transform-origin: 0 50%;
+  pointer-events: none;
+}
+.pontos { display: none; }
+@media (min-width: 1200px) {
+  .pontos { display: block; position: fixed; top: 50%; right: 10px; z-index: 30; transform: translateY(-50%); }
+}
+.pontos ul { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.pontos a { position: relative; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; text-decoration: none; }
+.pontos__ponto {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--muted-foreground); opacity: 0.4;
+  transition: transform 0.3s ease, background-color 0.3s ease, opacity 0.3s ease;
+}
+.pontos a:hover .pontos__ponto { opacity: 0.8; }
+.pontos a[aria-current='location'] .pontos__ponto { background: var(--accent); opacity: 1; transform: scale(1.5); }
+.pontos__rotulo {
+  position: absolute; right: calc(100% + 8px); white-space: nowrap;
+  padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--card); color: var(--foreground);
+  font: 600 0.875rem/1.4 inherit;
+  opacity: 0; pointer-events: none; transform: translateX(6px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.pontos a:hover .pontos__rotulo, .pontos a:focus-visible .pontos__rotulo { opacity: 1; transform: none; }
+.voltar-topo {
+  position: fixed; right: 20px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 45;
+  display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border-radius: 50%;
+  color: var(--foreground); cursor: pointer; touch-action: manipulation;
+  opacity: 0; visibility: hidden; transform: translateY(8px);
+  transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s;
+}
+.voltar-topo--visivel { opacity: 1; visibility: visible; transform: none; }
