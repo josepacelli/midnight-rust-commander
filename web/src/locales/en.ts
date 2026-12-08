@@ -48,7 +48,7 @@ const en: typeof pt = {
     title: 'Install',
     lead: 'Download the macOS installer, the Linux .deb or the Windows .zip from the releases page. Or build with Rust.',
     mac: 'macOS',
-    macD: '.pkg installer. The app is ad-hoc signed: on first launch, right-click it and choose Open.',
+    macD: '.pkg installer for Apple Silicon (M1 or newer) and Intel Macs. The app is ad-hoc signed: on first launch, right-click it and choose Open.',
     linux: 'Linux',
     linuxD: '.deb package for amd64 and arm64. Install with sudo apt install ./file.deb.',
     windows: 'Windows',

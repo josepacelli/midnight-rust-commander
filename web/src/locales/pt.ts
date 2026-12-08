@@ -46,7 +46,7 @@ export default {
     title: 'Instalar',
     lead: 'Baixe o instalador para macOS, o .deb para Linux ou o .zip para Windows na página de releases. Ou compile com o Rust.',
     mac: 'macOS',
-    macD: 'Instalador .pkg. O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha Abrir.',
+    macD: 'Instalador .pkg para Apple Silicon (M1 ou mais novo) e para Macs Intel. O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha Abrir.',
     linux: 'Linux',
     linuxD: 'Pacote .deb para amd64 e arm64. Instale com sudo apt install ./arquivo.deb.',
     windows: 'Windows',

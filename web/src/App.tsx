@@ -123,7 +123,7 @@ function Rows({ items }: { items: { t: string; d: string }[] }) {
   )
 }
 
-const ASSET_KEYS = ['Midnight-Rust-Commander', '_amd64.deb', '_arm64.deb', 'windows-x64', 'windows-arm64']
+const ASSET_KEYS = ['-arm64.pkg', '-intel.pkg', '_amd64.deb', '_arm64.deb', 'windows-x64', 'windows-arm64']
 
 /** Links diretos da última release; sem rede, os botões levam à página de releases. */
 function useLatestAssets() {
@@ -199,7 +199,7 @@ function Sections() {
         <Heading title={t('install.title')} lead={t('install.lead')} />
         <div className="grid gap-6 md:grid-cols-3">
           {([
-            ['mac', [['.pkg', 'Midnight-Rust-Commander']]],
+            ['mac', [['.pkg Apple Silicon', '-arm64.pkg'], ['.pkg Intel', '-intel.pkg']]],
             ['linux', [['.deb amd64', '_amd64.deb'], ['.deb arm64', '_arm64.deb']]],
             ['windows', [['.zip x64', 'windows-x64'], ['.zip arm64', 'windows-arm64']]],
           ] as [string, [string, string][]][]).map(([os, files]) => (

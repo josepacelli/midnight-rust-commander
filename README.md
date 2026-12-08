@@ -13,14 +13,14 @@ Binários prontos na [página de releases](https://github.com/josepacelli/midnig
 
 | Sistema | Arquivo |
 |---|---|
-| macOS | `Midnight-Rust-Commander-<versão>.pkg` |
+| macOS (Apple Silicon / Intel) | `Midnight-Rust-Commander-<versão>-arm64.pkg` / `-intel.pkg` |
 | Linux (amd64 / arm64) | `midnight-rust-commander_<versão>_amd64.deb` / `_arm64.deb` |
 | Windows (x64 / arm64) | `midnight-rust-commander_windows-x64-<versão>.zip` / `windows-arm64-<versão>.zip` |
 
 Todos os artefatos gerados ficam em `packaging/output/`:
 
 ```bash
-./packaging/macos/build-pkg-output.sh      # .pkg do macOS (só no macOS)
+./packaging/macos/build-pkg-output.sh      # .pkg do macOS, da arquitetura do Mac que compila (só no macOS)
 ./packaging/linux/build-deb.sh [amd64|arm64]  # .deb (requer Docker)
 ./packaging/linux/build-windows.sh [x64|arm64|all]  # .zip com .exe (requer Docker)
 ```
@@ -31,7 +31,7 @@ Nova versão: em **Actions → Nova versão → Run workflow**, escolha `patch`,
 
 Como instalar:
 
-- **macOS:** abra o `.pkg` (instala em `/Applications`). O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha **Abrir**.
+- **macOS:** escolha `arm64` (Apple Silicon) ou `intel` e abra o `.pkg` (instala em `/Applications`). O app é assinado de forma ad-hoc: no primeiro uso, clique com o botão direito e escolha **Abrir**.
 - **Linux:** `sudo apt install ./midnight-rust-commander_<versão>_amd64.deb`
 - **Windows:** extraia o `.zip` e execute o `midnight-rust-commander.exe`.
 

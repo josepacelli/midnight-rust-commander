@@ -172,7 +172,7 @@ cat > "$DIST_XML" <<EOF
     <title>${APP_NAME}</title>
     <organization>${BUNDLE_ID}</organization>
     <domains enable_anyone="true" enable_currentUserHome="false" enable_localSystem="true"/>
-    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <options customize="never" require-scripts="false" hostArchitectures="$(uname -m)"/>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
     <choices-outline>
