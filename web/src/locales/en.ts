@@ -5,7 +5,7 @@ const en: typeof pt = {
   hero: {
     title: 'Midnight Commander, rewritten in Rust.',
     sub: 'A two-pane file manager, now with a graphical interface. F1–F10 keys, SCP/SSH and three visual styles. Free, open source, for macOS, Linux and Windows.',
-    download: 'Download for macOS',
+    download: { mac: 'Download for macOS', linux: 'Download for Linux', windows: 'Download for Windows', other: 'Download' },
     source: 'View on GitHub',
     alt: 'Midnight Rust Commander showing two panes side by side in the native dark style',
     platforms: 'macOS · Linux · Windows',

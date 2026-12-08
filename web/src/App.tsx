@@ -1,11 +1,25 @@
 import { Download, Languages, Moon, Sun } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Lang } from './i18n'
 import { ScrollUi } from './ScrollUi'
 
 const REPO = 'https://github.com/josepacelli/midnight-rust-commander'
 const RELEASES = `${REPO}/releases/latest`
+type Os = 'mac' | 'linux' | 'windows' | 'other'
+
+/** Sistema do visitante; celulares e desconhecidos caem em `other` (botão genérico). */
+function detectOs(): Os {
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+  const ua = nav.userAgent
+  if (/android|iphone|ipad|ipod/i.test(ua)) return 'other'
+  const p = `${nav.userAgentData?.platform ?? ''} ${nav.platform ?? ''} ${ua}`
+  if (/win/i.test(p) && !/darwin/i.test(p)) return 'windows'
+  if (/mac/i.test(p)) return 'mac'
+  if (/linux|x11|cros/i.test(p)) return 'linux'
+  return 'other'
+}
+
 const img = (name: string) => `${import.meta.env.BASE_URL}screenshots/${name}`
 
 /** O lucide-react removeu os ícones de marca; esta é a marca oficial do GitHub. */
@@ -81,6 +95,7 @@ function Header() {
 
 function Hero() {
   const { t } = useTranslation()
+  const os = useMemo(detectOs, [])
   return (
     <section className="relative overflow-hidden px-4 pt-36 pb-32 text-white">
       <div aria-hidden className="absolute inset-0 -z-10 bg-[radial-gradient(60%_50%_at_85%_20%,rgba(124,192,255,0.55),transparent_70%),radial-gradient(50%_60%_at_10%_70%,rgba(58,123,255,0.5),transparent_70%),linear-gradient(180deg,#2458d6_0%,#152f86_62%,var(--background)_100%)]" />
@@ -88,7 +103,7 @@ function Hero() {
         <h1 className="rise mx-auto max-w-3xl text-[clamp(2.4rem,6.5vw,4.6rem)] leading-[1.02] font-extrabold tracking-[-0.035em]">{t('hero.title')}</h1>
         <p className="rise rise-2 mx-auto mt-6 max-w-2xl text-lg text-white/90">{t('hero.sub')}</p>
         <div className="rise rise-3 mt-8 flex flex-wrap justify-center gap-3">
-          <a className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 font-semibold text-[#0e1526] shadow-[0_10px_30px_-10px_rgba(5,10,30,0.7)] transition-transform hover:-translate-y-0.5" href={RELEASES}><Download size={18} aria-hidden />{t('hero.download')}</a>
+          <a className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 font-semibold text-[#0e1526] shadow-[0_10px_30px_-10px_rgba(5,10,30,0.7)] transition-transform hover:-translate-y-0.5" href="#install"><Download size={18} aria-hidden />{t(`hero.download.${os}`)}</a>
           <a className="inline-flex items-center gap-2 rounded-full px-6 py-3 font-semibold text-white/90 underline-offset-4 hover:underline" href={REPO}><Github size={18} />{t('hero.source')}</a>
         </div>
       </div>

@@ -3,7 +3,7 @@ export default {
   hero: {
     title: 'O Midnight Commander, reescrito em Rust.',
     sub: 'Gerenciador de arquivos de dois painéis, agora com interface gráfica. Teclas F1–F10, SCP/SSH e três visuais. Gratuito, open source, para macOS, Linux e Windows.',
-    download: 'Baixar para macOS',
+    download: { mac: 'Baixar para macOS', linux: 'Baixar para Linux', windows: 'Baixar para Windows', other: 'Baixar' },
     source: 'Ver no GitHub',
     alt: 'Midnight Rust Commander com dois painéis lado a lado no visual nativo escuro',
     platforms: 'macOS · Linux · Windows',
