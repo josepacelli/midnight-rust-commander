@@ -16,7 +16,7 @@ pub enum ThemeKind {
 impl ThemeKind {
     pub fn label(self) -> &'static str {
         match self {
-            ThemeKind::Native => "Nativo escuro (macOS)",
+            ThemeKind::Native => "Nativo escuro",
             ThemeKind::Modern => "Moderno (interface gráfica)",
             ThemeKind::Classic => "Clássico (azul)",
             ThemeKind::Dark => "Escuro moderno",
@@ -217,7 +217,7 @@ impl Theme {
                 archive_fg: rgb(214, 160, 232),
                 media_fg: rgb(120, 200, 235),
                 doc_fg: rgb(226, 226, 226),
-                temp_fg: rgb(120, 120, 120),
+                temp_fg: rgb(150, 150, 150),
                 source_fg: rgb(226, 226, 226),
                 marked_fg: rgb(236, 206, 72),
                 cursor_bg: rgb(38, 86, 152),
@@ -257,7 +257,7 @@ impl Theme {
                 archive_fg: rgb(140, 60, 150),
                 media_fg: rgb(0, 110, 130),
                 doc_fg: rgb(34, 36, 40),
-                temp_fg: rgb(150, 150, 150),
+                temp_fg: rgb(110, 110, 110),
                 source_fg: rgb(34, 36, 40),
                 marked_fg: rgb(170, 90, 0),
                 cursor_bg: rgb(46, 78, 126),

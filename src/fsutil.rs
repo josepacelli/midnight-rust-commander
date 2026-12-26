@@ -18,6 +18,8 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     pub mode: u32,
     pub is_parent: bool,
+    /// Atributo "oculto" do Windows (nos outros SOs só o ponto no nome vale).
+    pub hidden: bool,
     /// Tamanho calculado de uma pasta (Ctrl+Espaço).
     pub dir_size: Option<u64>,
 }
@@ -36,6 +38,7 @@ impl Entry {
             modified,
             mode: 0,
             is_parent: true,
+            hidden: false,
             dir_size: None,
         }
     }
@@ -67,6 +70,7 @@ impl Entry {
             modified: meta.modified().ok(),
             mode,
             is_parent: false,
+            hidden: has_hidden_attr(&lmeta),
             dir_size: None,
         })
     }
@@ -82,7 +86,7 @@ impl Entry {
     }
 
     pub fn is_hidden(&self) -> bool {
-        self.name.starts_with('.') && !self.is_parent
+        (self.hidden || self.name.starts_with('.')) && !self.is_parent
     }
 
     /// Prefixo no estilo clássico: / pasta, * executável, @ link, ~ link para pasta.
@@ -101,6 +105,16 @@ impl Entry {
             " "
         }
     }
+}
+
+#[cfg(windows)]
+pub fn has_hidden_attr(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x2 != 0 // FILE_ATTRIBUTE_HIDDEN
+}
+#[cfg(not(windows))]
+pub fn has_hidden_attr(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(unix)]
@@ -330,11 +344,39 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
         let frsize = st.f_frsize as u64;
         Some((st.f_bavail as u64 * frsize, st.f_blocks as u64 * frsize))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = path;
-        None
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let (p, mut free, mut total) = (wide(path.as_os_str()), 0u64, 0u64);
+        let ok = unsafe { GetDiskFreeSpaceExW(p.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
+        (ok != 0).then_some((free, total))
     }
+}
+
+/// UTF-16 terminado em zero, para as APIs do Windows.
+#[cfg(windows)]
+fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().chain(Some(0)).collect()
+}
+
+/// Letras das unidades existentes (barato: não toca nos discos).
+#[cfg(windows)]
+pub fn drives() -> Vec<char> {
+    let m = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (0..26u8).filter(|i| m & (1 << i) != 0).map(|i| (b'A' + i) as char).collect()
+}
+
+/// `Command` que não abre janela de console no Windows.
+pub fn command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
 }
 
 #[cfg(unix)]
@@ -414,7 +456,14 @@ pub fn open_default(path: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn().map(|_| ())
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let file = wide(path.as_os_str());
+        let dir = path.parent().filter(|p| p.is_dir()).map(|p| wide(p.as_os_str()));
+        let dir = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+        let r = unsafe {
+            ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), file.as_ptr(), std::ptr::null(), dir, SW_SHOWNORMAL)
+        } as isize;
+        if r > 32 { Ok(()) } else { Err(std::io::Error::other(format!("o Windows não conseguiu abrir (código {r})"))) }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -450,7 +499,7 @@ pub fn open_terminal(dir: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        Command::new("cmd").args(["/C", "start", "cmd"]).current_dir(dir).spawn().map(|_| ())
+        command("cmd").args(["/C", "start", "cmd"]).current_dir(dir).spawn().map(|_| ())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -467,8 +516,10 @@ pub fn open_terminal(dir: &Path) -> std::io::Result<()> {
 pub fn shell_command(cmd: &str) -> Command {
     #[cfg(windows)]
     {
-        let mut c = Command::new("cmd");
-        c.args(["/C", cmd]);
+        use std::os::windows::process::CommandExt;
+        let mut c = command("cmd");
+        // o cmd de dentro já nasce com a página de código UTF-8 (acentos na saída)
+        c.raw_arg(format!("/D /S /C \"chcp 65001>nul&cmd /D /S /C \"{cmd}\"\""));
         c
     }
     #[cfg(not(windows))]
@@ -517,19 +568,21 @@ pub fn move_to_trash(path: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let p = path.to_string_lossy().replace('\'', "''");
-        let kind = if path.is_dir() { "DeleteDirectory" } else { "DeleteFile" };
-        let ps = format!(
-            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::{kind}('{p}','OnlyErrorDialogs','SendToRecycleBin')"
-        );
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if out.status.success() {
-            Ok(())
+        use windows_sys::Win32::UI::Shell::*;
+        let mut from = wide(path.as_os_str());
+        from.push(0); // a lista termina com dois zeros
+        let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+        op.wFunc = FO_DELETE;
+        op.pFrom = from.as_ptr();
+        // WANTNUKEWARNING: avisa quando não há Lixeira (rede, pendrive) e a exclusão seria definitiva
+        op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING) as u16;
+        let r = unsafe { SHFileOperationW(&mut op) };
+        if r != 0 {
+            Err(format!("não foi possível enviar para a Lixeira (código 0x{r:X})"))
+        } else if op.fAnyOperationsAborted != 0 {
+            Err("cancelado".into())
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            Ok(())
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]

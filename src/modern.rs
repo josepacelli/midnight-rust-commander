@@ -4,7 +4,7 @@
 use crate::app::{Action, App, Screen};
 use crate::fsutil::{self, FileKind};
 use crate::panel::{ListMode, SortBy};
-use crate::ui::{MenuItem, Metrics};
+use crate::ui::{Metrics, cmd};
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, pos2, vec2};
 use std::path::PathBuf;
 
@@ -16,8 +16,8 @@ const WHITE: Color32 = Color32::WHITE;
 fn header_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(label).color(WHITE))
-            .fill(Color32::from_white_alpha(10))
-            .stroke(Stroke::new(1.0, Color32::from_white_alpha(170)))
+            .fill(Color32::from_white_alpha(22))
+            .stroke(Stroke::NONE)
             .corner_radius(4),
     )
 }
@@ -91,17 +91,9 @@ impl App {
         let t = self.theme;
         let mut actions: Vec<Action> = vec![];
 
-        // menus do botão "Mais"
-        let menus: Vec<(&str, Vec<MenuItem>)> = vec![
-            ("Arquivo", self.menu_items(1)),
-            ("Comando", self.menu_items(2)),
-            ("Opções", self.menu_items(3)),
-            ("Painel esquerdo", self.menu_items(0)),
-            ("Painel direito", self.menu_items(4)),
-        ];
-
         // ---------------- cabeçalho
-        let hdr = egui::Panel::top("m_header")
+        let mut titles = Rect::NOTHING;
+        egui::Panel::top("m_header")
             .frame(egui::Frame::new().fill(NAVY).inner_margin(Margin { left: 16, right: 16, top: 10, bottom: 10 }))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -109,57 +101,27 @@ impl App {
                     ui.label(RichText::new("Midnight Rust Commander").size(19.0).strong().color(WHITE));
                     ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).size(11.0).color(Color32::from_white_alpha(170)));
                     ui.add_space(14.0);
-                    let tools: [(&str, &str, Action); 11] = [
-                        ("SCP / SSH", "Conectar a servidor SCP/SSH estilo WinSCP (Cmd/Ctrl+K)", Action::SshConnect(self.active)),
+                    let avail = ui.available_rect_before_wrap();
+                    let area = Rect::from_min_size(avail.min, vec2(avail.width(), 28.0));
+                    let colors = (WHITE, Color32::from_rgb(66, 98, 146), WHITE, Color32::from_rgb(34, 36, 40));
+                    titles = self.draw_menu_titles_gui(ui, area, colors);
+                    ui.advance_cursor_after_rect(titles);
+                    ui.add_space(14.0);
+                    let tools: [(&str, &str, Action); 6] = [
+                        ("SCP / SSH", concat!("Conectar a servidor SCP/SSH (", cmd!("K"), ")"), Action::SshConnect(self.active)),
                         ("Nova pasta", "Criar pasta (F7)", Action::Mkdir),
-                        ("Novo arquivo", "Criar e editar um arquivo (Shift+F4)", Action::NewFile),
                         ("Copiar", "Copiar para o outro painel (F5)", Action::Copy),
                         ("Mover", "Mover ou renomear para o outro painel (F6)", Action::Move),
                         ("Apagar", "Enviar para a Lixeira (F8)", Action::Delete),
                         ("Buscar arquivos", "Buscar por nome ou conteúdo (Ctrl+F)", Action::FindFile),
-                        ("Comparar pastas", "Marca as diferenças entre os painéis (Ctrl+X D)", Action::Compare),
-                        ("Trocar painéis", "Troca os painéis de lado (Ctrl+U)", Action::Swap),
-                        ("Terminal", "Abrir terminal na pasta ativa (Ctrl+X T)", Action::OpenTerminal),
-                        ("Menu do usuário", "Comandos personalizados (F2)", Action::UserMenu),
                     ];
                     for (label, tip, a) in tools {
                         if header_button(ui, label).on_hover_text(tip).clicked() {
                             actions.push(a);
                         }
                     }
-                    if header_button(ui, "Configurações").clicked() {
-                        actions.push(Action::Config);
-                    }
-                    let more = egui::Button::new(RichText::new("Mais ▾").color(WHITE))
-                        .fill(Color32::from_white_alpha(10))
-                        .stroke(Stroke::new(1.0, Color32::from_white_alpha(170)))
-                        .corner_radius(4);
-                    egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
-                        for (title, items) in &menus {
-                            ui.menu_button(*title, |ui| {
-                                for it in items {
-                                    match it {
-                                        MenuItem::Sep => {
-                                            ui.separator();
-                                        }
-                                        MenuItem::Item { label, key, action, checked } => {
-                                            let text = if *checked { format!("✔ {label}") } else { label.clone() };
-                                            if ui.add(egui::Button::new(text).shortcut_text(*key)).clicked() {
-                                                actions.push(*action);
-                                                ui.close();
-                                            }
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-                    if header_button(ui, "Ajuda").on_hover_text("F1").clicked() {
-                        actions.push(Action::Help);
-                    }
                 });
             });
-        self.header_bottom = hdr.response.rect.bottom();
 
         // ---------------- barra de status
         let (n_items, n_dirs, marked) = {
@@ -216,8 +178,7 @@ impl App {
             self.run_action(&ctx, a);
         }
         if self.menu.is_some() {
-            let bar = Rect::from_min_size(pos2(0.0, self.header_bottom - mt.rh), vec2(ctx.content_rect().width(), mt.rh));
-            self.draw_dropdown(&ctx, &mt, bar);
+            self.draw_dropdown(&ctx, &mt, titles);
         }
         let at = pos2(ctx.content_rect().center().x, ctx.content_rect().bottom() - 80.0);
         self.draw_flash(&ctx, &mt, at);
@@ -491,7 +452,7 @@ impl App {
             }
             let room = rect.right() - pr.right() - 30.0;
             let h = fit(&p, &hint, &font, room);
-            p.text(pos2(pr.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, h, font, Color32::from_gray(160));
+            p.text(pos2(pr.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, h, font, t.muted_fg);
         }
         if self.screenshot.is_none() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
@@ -782,12 +743,8 @@ fn volumes() -> Vec<PathBuf> {
     }
     #[cfg(windows)]
     {
-        for c in b'A'..=b'Z' {
-            let p = PathBuf::from(format!("{}:\\", c as char));
-            if p.exists() {
-                v.push(p);
-            }
-        }
+        // sem exists(): roda a cada quadro e travaria com unidade de rede fora do ar
+        v.extend(fsutil::drives().into_iter().map(|c| PathBuf::from(format!("{c}:\\"))));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

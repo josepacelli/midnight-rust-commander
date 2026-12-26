@@ -11,6 +11,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static SESSION_SEQ: AtomicUsize = AtomicUsize::new(1);
 
+/// No Windows prefere o OpenSSH do sistema: o `scp` do Git no PATH lê `C:\...` como host remoto.
+fn bin(name: &str) -> String {
+    if cfg!(windows) {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let p = PathBuf::from(root).join("System32").join("OpenSSH").join(format!("{name}.exe"));
+            if p.is_file() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+    }
+    name.to_string()
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct SshProfile {
@@ -175,7 +188,7 @@ impl SshSession {
 
     /// Executa um comando remoto via `ssh` (opcionalmente enviando bytes pela entrada padrão).
     pub fn exec_remote(&self, remote_script: &str, stdin_bytes: Option<&[u8]>) -> Result<Vec<u8>, String> {
-        let mut cmd = Command::new("ssh");
+        let mut cmd = crate::fsutil::command(&bin("ssh"));
         for a in self.common_ssh_args(false) {
             cmd.arg(a);
         }
@@ -334,6 +347,7 @@ for n in os.listdir(\".\"):
                     modified,
                     mode,
                     is_parent: false,
+                    hidden: false,
                     dir_size: None,
                 });
             }
@@ -391,7 +405,7 @@ for n in os.listdir(\".\"):
 
     /// Transfere um arquivo ou pasta local -> remoto (upload) via `scp`.
     pub fn scp_upload(&self, local_src: &Path, remote_dest: &str) -> Result<(), String> {
-        let mut cmd = Command::new("scp");
+        let mut cmd = crate::fsutil::command(&bin("scp"));
         cmd.arg("-r").arg("-p");
         for a in self.common_ssh_args(true) {
             cmd.arg(a);
@@ -415,7 +429,7 @@ for n in os.listdir(\".\"):
     /// Transfere um arquivo ou pasta remoto -> local (download) via `scp`.
     pub fn scp_download(&self, remote_src: &Path, local_dest: &Path) -> Result<(), String> {
         let rp = to_posix_str(remote_src);
-        let mut cmd = Command::new("scp");
+        let mut cmd = crate::fsutil::command(&bin("scp"));
         cmd.arg("-r").arg("-p");
         for a in self.common_ssh_args(true) {
             cmd.arg(a);
@@ -610,6 +624,7 @@ fn parse_ls_line(dir: &str, line: &str) -> Option<Entry> {
         modified: Some(SystemTime::now()),
         mode,
         is_parent: false,
+        hidden: false,
         dir_size: None,
     })
 }

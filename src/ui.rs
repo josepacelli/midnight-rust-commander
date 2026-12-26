@@ -7,6 +7,21 @@ use crate::panel::{ListMode, SortBy};
 use crate::theme::ThemeKind;
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
+/// Rótulo do atalho principal: ⌘ no macOS, Ctrl no resto.
+#[cfg(target_os = "macos")]
+macro_rules! cmd {
+    ($k:literal) => {
+        concat!("⌘", $k)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! cmd {
+    ($k:literal) => {
+        concat!("Ctrl+", $k)
+    };
+}
+pub(crate) use cmd;
+
 pub struct Metrics {
     pub font: FontId,
     pub cw: f32,
@@ -18,7 +33,7 @@ pub enum MenuItem {
     Sep,
 }
 
-const MENU_TITLES: [&str; 5] = ["Esquerdo", "Arquivo", "Comando", "Opções", "Direito"];
+const MENU_TITLES: [&str; 5] = ["Esquerda", "Arquivo", "Comando", "Opções", "Direita"];
 
 pub const HINTS: [&str; 10] = [
     "Dica: Tab alterna entre os painéis; Espaço ou Insert marcam arquivos.",
@@ -48,7 +63,8 @@ impl App {
             0 | 4 => {
                 let side = if idx == 0 { 0 } else { 1 };
                 let m = self.panels[side].mode;
-                vec![
+                #[allow(unused_mut)]
+                let mut v = vec![
                     chk("Lista completa", "", Action::SetMode(side, ListMode::Full), m == ListMode::Full),
                     chk("Lista resumida", "", Action::SetMode(side, ListMode::Brief), m == ListMode::Brief),
                     chk("Lista longa", "", Action::SetMode(side, ListMode::Long), m == ListMode::Long),
@@ -58,13 +74,19 @@ impl App {
                     it("Ordenação...", "", Action::SortDialog(side)),
                     it("Filtro...", "", Action::Filter(side)),
                     MenuItem::Sep,
-                    it("Conectar SCP / SSH...", "Cmd/Ctrl+K", Action::SshConnect(side)),
+                    it("Conectar SCP / SSH...", cmd!("K"), Action::SshConnect(side)),
                     if self.panels[side].is_remote() {
                         it("Desconectar SSH", "", Action::SshDisconnect(side))
                     } else {
                         it("Reler pasta", "Ctrl+R", Action::Rescan(side))
                     },
-                ]
+                ];
+                #[cfg(windows)]
+                if !self.panels[side].is_remote() {
+                    v.push(MenuItem::Sep);
+                    v.extend(fsutil::drives().into_iter().map(|c| it(&format!("Unidade {c}:"), "", Action::Drive(side, c))));
+                }
+                v
             }
             1 => vec![
                 it("Ver", "F3", Action::View),
@@ -77,15 +99,15 @@ impl App {
                 it("Apagar", "F8", Action::Delete),
                 MenuItem::Sep,
                 it("Abrir com app padrão", "", Action::OpenDefault),
-                it("Permissões (chmod)", "Ctrl+X C", Action::Chmod),
+                it(if cfg!(windows) { "Somente leitura..." } else { "Permissões (chmod)" }, "Ctrl+X C", Action::Chmod),
                 it("Link simbólico", "Ctrl+X S", Action::Symlink),
-                it("Copiar caminho", "Cmd/Ctrl+C", Action::CopyPath),
+                it("Copiar caminho", cmd!("C"), Action::CopyPath),
                 MenuItem::Sep,
                 it("Compactar em ZIP...", "Ctrl+Z", Action::Compress),
                 it("Extrair arquivo compactado...", "Ctrl+Shift+Z", Action::Extract),
                 MenuItem::Sep,
                 it("Marcar / desmarcar", "Insert", Action::ToggleMark),
-                it("Selecionar tudo", "Cmd/Ctrl+A", Action::SelectAll),
+                it("Selecionar tudo", cmd!("A"), Action::SelectAll),
                 it("Desmarcar tudo", "Ctrl+Shift+A", Action::UnselectAll),
                 it("Selecionar por tipo...", "+", Action::SelectGroup),
                 it("Desmarcar por tipo...", "-", Action::UnselectGroup),
@@ -95,7 +117,7 @@ impl App {
             ],
             2 => vec![
                 it("Menu do usuário", "F2", Action::UserMenu),
-                it("Conectar SCP / SSH...", "Cmd/Ctrl+K", Action::SshConnect(self.active)),
+                it("Conectar SCP / SSH...", cmd!("K"), Action::SshConnect(self.active)),
                 it("Buscar arquivo", "Ctrl+F", Action::FindFile),
                 it("Ir para pasta", "Ctrl+G", Action::QuickCd),
                 it("Pastas favoritas", "Ctrl+D", Action::Hotlist),
@@ -241,7 +263,7 @@ impl App {
                     self.menu = Some((i, first_item(&self.menu_items(i))));
                     self.menu_opened_frame = self.frame;
                 }
-            } else if resp.hovered() && self.menu.is_some() && !open && self.modal.is_none() {
+            } else if resp.hovered() && pointer_moved(ui.ctx()) && self.menu.is_some() && !open && self.modal.is_none() {
                 self.menu = Some((i, first_item(&self.menu_items(i))));
             }
             x += w + mt.cw;
@@ -252,14 +274,46 @@ impl App {
     }
 
     pub fn menu_title_x(&self, mt: &Metrics, rect: Rect, idx: usize) -> f32 {
-        if self.cfg.theme == ThemeKind::Native {
-            return rect.left() + idx as f32 * rect.width() / 5.0 + 4.0;
+        if matches!(self.cfg.theme, ThemeKind::Native | ThemeKind::Modern) {
+            return self.menu_x[idx];
         }
         let mut x = rect.left() + mt.cw * 2.0;
         for title in MENU_TITLES.iter().take(idx) {
             x += (title.chars().count() as f32 + 4.0) * mt.cw + mt.cw;
         }
         x
+    }
+
+    /// Títulos dos menus nos temas gráficos. Devolve o retângulo ocupado por eles.
+    /// `colors` = (texto, fundo com o mouse em cima, fundo aberto, texto aberto)
+    pub fn draw_menu_titles_gui(&mut self, ui: &mut egui::Ui, rect: Rect, colors: (Color32, Color32, Color32, Color32)) -> Rect {
+        let (fg, hover_bg, open_bg, open_fg) = colors;
+        let p = ui.painter().clone();
+        let font = FontId::proportional(14.0);
+        let free = self.modal.is_none() && !self.job_blocks();
+        let moved = pointer_moved(ui.ctx());
+        let mut x = rect.left();
+        for (i, title) in MENU_TITLES.iter().enumerate() {
+            let w = p.layout_no_wrap(title.to_string(), font.clone(), fg).size().x + 20.0;
+            let r = Rect::from_min_size(pos2(x, rect.center().y - 13.0), vec2(w, 26.0));
+            self.menu_x[i] = r.left();
+            let open = self.menu.map(|m| m.0) == Some(i);
+            let resp = ui.interact(r, egui::Id::new(("menutitle_gui", i)), Sense::click());
+            if open {
+                p.rect_filled(r, 5.0, open_bg);
+            } else if resp.hovered() && free {
+                p.rect_filled(r, 5.0, hover_bg);
+            }
+            p.text(r.center(), Align2::CENTER_CENTER, *title, font.clone(), if open { open_fg } else { fg });
+            if resp.clicked() && free {
+                self.menu = if open { None } else { Some((i, first_item(&self.menu_items(i)))) };
+                self.menu_opened_frame = self.frame;
+            } else if resp.hovered() && moved && self.menu.is_some() && !open && free {
+                self.menu = Some((i, first_item(&self.menu_items(i))));
+            }
+            x = r.right() + 2.0;
+        }
+        Rect::from_min_max(rect.left_top(), pos2(x, rect.bottom()))
     }
 
     /// Menu suspenso no estilo gráfico (temas Nativo e Moderno): fonte proporcional,
@@ -272,13 +326,15 @@ impl App {
         let font = FontId::proportional(14.0);
         let key_font = FontId::proportional(13.0);
         let (bg, stroke_c, fg, key_fg, sel_bg, sel_fg, sep_c) = if native {
-            (t.dialog_bg, Color32::from_gray(78), t.dialog_fg, Color32::from_gray(150), t.cursor_bg, Color32::WHITE, Color32::from_gray(80))
+            (t.dialog_bg, Color32::from_gray(78), t.dialog_fg, Color32::from_gray(170), t.cursor_bg, Color32::WHITE, Color32::from_gray(80))
         } else {
-            (Color32::WHITE, Color32::from_rgb(205, 209, 215), t.panel_fg, Color32::from_rgb(120, 124, 132), Color32::from_rgb(196, 212, 238), t.panel_fg, Color32::from_rgb(222, 225, 230))
+            (Color32::WHITE, Color32::from_rgb(205, 209, 215), t.panel_fg, Color32::from_rgb(96, 100, 108), Color32::from_rgb(196, 212, 238), t.panel_fg, Color32::from_rgb(222, 225, 230))
         };
-        let row_h = 26.0;
         let sep_h = 9.0;
         let pad = 5.0;
+        let n_sep = items.iter().filter(|i| matches!(i, MenuItem::Sep)).count();
+        let room = ctx.content_rect().bottom() - menubar.bottom() - 10.0 - n_sep as f32 * sep_h - pad * 2.0;
+        let row_h = (room / (items.len() - n_sep).max(1) as f32).clamp(18.0, 26.0);
         // largura = maior rótulo + maior atalho
         let (lw, kw) = ctx.fonts_mut(|f| {
             let mut lw = 0.0f32;
@@ -307,7 +363,8 @@ impl App {
             let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             let p = ui.painter();
             let radius = if native { 8.0 } else { 6.0 };
-            p.rect_filled(rect.translate(vec2(0.0, 5.0)).expand(1.0), radius, Color32::from_black_alpha(if native { 90 } else { 40 }));
+            let shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if native { 110 } else { 45 }) };
+            p.add(shadow.as_shape(rect, radius));
             p.rect_filled(rect, radius, bg);
             p.rect_stroke(rect, radius, Stroke::new(1.0, stroke_c), egui::StrokeKind::Inside);
             let mut y = rect.top() + pad;
@@ -321,7 +378,7 @@ impl App {
                     MenuItem::Item { label, key, action, checked } => {
                         let r = Rect::from_min_size(pos2(rect.left() + pad, y), vec2(w - pad * 2.0, row_h));
                         let resp = ui.interact(r, egui::Id::new(("menuitem", mi, i)), Sense::click());
-                        if resp.hovered() {
+                        if resp.hovered() && pointer_moved(ui.ctx()) {
                             hover_sel = Some(i);
                         }
                         let is_sel = sel == i;
@@ -330,7 +387,10 @@ impl App {
                         }
                         let (tc, kc) = if is_sel { (sel_fg, sel_fg) } else { (fg, key_fg) };
                         if *checked {
-                            p.text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "✓", font.clone(), tc);
+                            // marca desenhada: não depende de a fonte ter o glifo
+                            let c = pos2(r.left() + 13.0, r.center().y);
+                            p.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.0, 3.0)], Stroke::new(1.6, tc));
+                            p.line_segment([c + vec2(-1.0, 3.0), c + vec2(4.5, -3.5)], Stroke::new(1.6, tc));
                         }
                         p.text(pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, font.clone(), tc);
                         if !key.is_empty() {
@@ -407,7 +467,7 @@ impl App {
                     MenuItem::Item { label, key, action, checked } => {
                         let r = Rect::from_min_size(pos2(inner.left() + 1.0, y), vec2(inner.width() - 2.0, mt.rh));
                         let resp = ui.interact(r, egui::Id::new(("menuitem", mi, i)), Sense::click());
-                        if resp.hovered() {
+                        if resp.hovered() && pointer_moved(ui.ctx()) {
                             hover_sel = Some(i);
                         }
                         let is_sel = sel == i;
@@ -996,6 +1056,10 @@ impl App {
             Screen::Editor(_) => self.editor_fkey(ctx, n),
         }
     }
+}
+
+fn pointer_moved(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.pointer.delta() != Vec2::ZERO)
 }
 
 fn first_item(items: &[MenuItem]) -> usize {

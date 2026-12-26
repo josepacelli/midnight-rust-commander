@@ -3,7 +3,7 @@
 //! no mesmo espírito do `ssh.rs`, que usa os binários `ssh`/`scp`.
 
 use serde::Deserialize;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const REPO_URL: &str = "https://github.com/josepacelli/midnight-rust-commander";
 const API_URL: &str = "https://api.github.com/repos/josepacelli/midnight-rust-commander/releases/latest";
@@ -23,7 +23,7 @@ struct ApiRelease {
 
 /// Consulta a última release publicada.
 pub fn latest_release() -> Result<ReleaseInfo, String> {
-    let out = Command::new("curl")
+    let out = crate::fsutil::command("curl")
         .args(["-fsSL", "--max-time", "10", "-H", "Accept: application/vnd.github+json", "-A", "midnight-rust-commander", "--", API_URL])
         .stdin(Stdio::null())
         .output()

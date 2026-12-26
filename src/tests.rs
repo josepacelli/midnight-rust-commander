@@ -392,6 +392,7 @@ fn ssh_panel_and_dialog() {
         modified: None,
         mode: 0o644,
         is_parent: false,
+        hidden: false,
         dir_size: None,
     }];
     app.panels[1].activate_ssh(sess, "/var/www".into(), remote_entries, Some((10_000_000, 50_000_000)));
@@ -438,4 +439,92 @@ fn compara_versoes() {
     assert!(!is_newer("0.1.3", "v0.1.3"));
     assert!(!is_newer("0.2.0", "v0.1.9"));
     assert!(!is_newer("0.1.3", "lixo"));
+}
+
+#[test]
+#[cfg(any(windows, target_os = "macos"))]
+fn mesmo_arquivo_com_outra_caixa_nao_se_perde() {
+    let base = tmp("caixa");
+    fs::write(base.join("a.txt"), "conteúdo").unwrap();
+    let ctx = egui::Context::default();
+
+    let job = jobs::start_copy_move(OpKind::Copy, vec![base.join("a.txt")], base.join("A.txt"), Overwrite::All, ctx.clone());
+    assert!(!wait(&job).is_empty());
+    assert_eq!(fs::read_to_string(base.join("a.txt")).unwrap(), "conteúdo");
+
+    let job = jobs::start_copy_move(OpKind::Move, vec![base.join("a.txt")], base.join("A.txt"), Overwrite::All, ctx);
+    assert!(wait(&job).is_empty());
+    let names: Vec<String> = fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["A.txt"]);
+    assert_eq!(fs::read_to_string(base.join("A.txt")).unwrap(), "conteúdo");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+#[cfg(windows)]
+fn comando_com_aspas_e_acentos() {
+    let base = tmp("cmd");
+    fs::write(base.join("a b ção.txt"), "olá, mundo").unwrap();
+    let out = fsutil::shell_command("type \"a b ção.txt\" && echo ação").current_dir(&base).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let s = String::from_utf8(out.stdout).unwrap();
+    assert!(s.contains("olá, mundo") && s.contains("ação"), "{s}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn menu_superior_e_ctrl_x() {
+    use crate::app::App;
+    use crate::theme::ThemeKind;
+    let base = tmp("menu");
+    let (left, right) = (base.join("esq"), base.join("dir"));
+    fs::create_dir_all(&left).unwrap();
+    fs::create_dir_all(&right).unwrap();
+    fs::write(left.join("so_aqui.txt"), "x").unwrap();
+
+    for theme in [ThemeKind::Native, ThemeKind::Modern] {
+        let ctx = egui::Context::default();
+        let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+        app.set_theme(&ctx, theme);
+        app.panels[0].chdir(left.clone());
+        app.panels[1].chdir(right.clone());
+        app.active = 0;
+        let mut time = 0.0;
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            out.textures_delta.clear();
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+
+        // clicar em "Arquivo" abre o mesmo menu do F9, navegável pelas setas
+        let pos = ctx.read_response(egui::Id::new(("menutitle_gui", 1))).expect("título").rect.center();
+        let btn = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        frame(&mut app, vec![btn(true)]);
+        frame(&mut app, vec![btn(false)]);
+        assert_eq!(app.menu.map(|m| m.0), Some(1), "{theme:?}");
+        frame(&mut app, vec![key(egui::Key::ArrowRight)]);
+        assert_eq!(app.menu.map(|m| m.0), Some(2), "{theme:?}");
+        frame(&mut app, vec![key(egui::Key::Escape)]);
+        assert!(app.menu.is_none(), "{theme:?}");
+
+        // Windows/Linux: Ctrl+X chega como Event::Cut; depois "D" compara as pastas
+        if cfg!(not(target_os = "macos")) {
+            let ctrl = egui::Modifiers { ctrl: true, command: true, ..egui::Modifiers::NONE };
+            frame(&mut app, vec![egui::Event::ModifiersChanged(ctrl), egui::Event::Cut]);
+            assert!(app.pending_ctrl_x, "{theme:?}");
+            frame(&mut app, vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE), key(egui::Key::D)]);
+            assert!(app.panels[0].marked.contains("so_aqui.txt"), "{theme:?}");
+        }
+    }
+    let _ = fs::remove_dir_all(&base);
 }

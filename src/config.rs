@@ -120,7 +120,7 @@ pub fn default_user_menu() -> Vec<UserMenuItem> {
     #[cfg(windows)]
     {
         v.push(item("t", "Abrir prompt nesta pasta", "start cmd"));
-        v.push(item("r", "Mostrar no Explorer", "explorer /select,%f"));
+        v.push(item("r", "Mostrar no Explorer", "start \"\" explorer /select,%p"));
         v.push(item("h", "SHA-256 do arquivo", "certutil -hashfile %f SHA256"));
     }
     #[cfg(not(windows))]

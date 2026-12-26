@@ -309,6 +309,9 @@ impl Panel {
                 }
             }
         }
+        // "D:" sozinho significa a raiz da unidade, não a pasta atual dela
+        let s = path.to_string_lossy();
+        let path = if cfg!(windows) && s.len() == 2 && s.ends_with(':') { PathBuf::from(format!("{s}\\")) } else { path };
         let path = if path.is_absolute() { path } else { self.path.join(path) };
         let path = normalize(&path);
         if !path.is_dir() {

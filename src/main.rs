@@ -262,6 +262,13 @@ fn main() -> eframe::Result<()> {
                         "ssh" => app.run_action(&ctx, Action::SshConnect(1)),
                         "usermenu" => app.run_action(&ctx, Action::UserMenu),
                         "info" => app.run_action(&ctx, Action::SetMode(1, panel::ListMode::Info)),
+                        "modern" | "menu-modern" | "menu-classic" => {
+                            let t = if state == "menu-classic" { theme::ThemeKind::Classic } else { theme::ThemeKind::Modern };
+                            app.set_theme(&ctx, t);
+                            if state != "modern" {
+                                app.menu = Some((1, 0));
+                            }
+                        }
                         "dark" => app.set_theme(&ctx, theme::ThemeKind::Dark),
                         "progress" => {
                             // cópia de teste numa pasta temporária, pausada para a captura

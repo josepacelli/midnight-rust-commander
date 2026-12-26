@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-compila o .exe do Windows (x64 e/ou arm64) via Docker + cargo-xwin.
-# Uso: ./packaging/linux/build-windows.sh [x64|arm64|all]   (padrão: all)
+# Uso: ./packaging/windows/build-windows.sh [x64|arm64|all]   (padrão: all)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -12,6 +12,17 @@ use crate::theme::b;
 use eframe::egui::{self, Color32, Key, RichText, Stroke};
 use std::path::PathBuf;
 
+/// Ajuda com os nomes de teclas e programas do sistema atual.
+fn help_text() -> String {
+    if cfg!(target_os = "macos") {
+        return HELP_TEXT.replace("Cmd/Ctrl", "Cmd");
+    }
+    HELP_TEXT
+        .replace("Cmd/Ctrl", "Ctrl")
+        .replace(" (Fn+Enter no Mac)", "")
+        .replace("Finder", if cfg!(windows) { "Explorer" } else { "gerenciador de arquivos" })
+}
+
 const HELP_TEXT: &str = "\
 TECLAS PRINCIPAIS
   F1  Ajuda               F2  Menu do usuário
@@ -164,7 +175,7 @@ impl App {
                 self.show(ctx, "help", false, 760.0, |ui| {
                     Self::title(ui, "Ajuda");
                     egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 160.0).show(ui, |ui| {
-                        ui.label(RichText::new(HELP_TEXT).monospace());
+                        ui.label(RichText::new(help_text()).monospace());
                     });
                     ui.separator();
                     ui.vertical_centered(|ui| {
@@ -462,7 +473,7 @@ impl App {
                             return false;
                         }
                         let to = from.parent().map(|p| p.join(&nm)).unwrap_or_else(|| PathBuf::from(&nm));
-                        if to.exists() && &to != from {
+                        if to.exists() && &to != from && !jobs::is_case_rename(from, &to) {
                             self.message("Renomear", format!("Já existe um item chamado \"{nm}\"."), true);
                         } else if let Err(e) = std::fs::rename(&*from, &to) {
                             self.message("Erro", format!("Não foi possível renomear:\n{e}"), true);

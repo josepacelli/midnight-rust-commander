@@ -22,10 +22,10 @@ Todos os artefatos gerados ficam em `packaging/output/`:
 ```bash
 ./packaging/macos/build-pkg-output.sh      # .pkg do macOS, da arquitetura do Mac que compila (só no macOS)
 ./packaging/linux/build-deb.sh [amd64|arm64]  # .deb (requer Docker)
-./packaging/linux/build-windows.sh [x64|arm64|all]  # .zip com .exe (requer Docker)
+./packaging/windows/build-windows.sh [x64|arm64|all]  # .zip com .exe (requer Docker)
 ```
 
-Linux e Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
+Os pacotes do Linux e do Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
 
 Nova versão: em **Actions → Nova versão → Run workflow**, escolha `patch`, `minor` ou `major`. O workflow incrementa o `Cargo.toml`/`Cargo.lock`, commita na `main`, cria a tag `v<versão>`, gera os pacotes e publica a release com os 5 arquivos. Pushes na `main` e execuções manuais de **Build packages** só geram artifacts.
 

@@ -1,0 +1,2 @@
+# bash não aceita CRLF, mesmo em checkout no Windows
+*.sh text eol=lf

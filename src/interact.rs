@@ -5,6 +5,7 @@
 use crate::app::{Action, App, DragState, Modal};
 use crate::jobs::{self, OpKind, Overwrite};
 use crate::panel::ListMode;
+use crate::ui::cmd;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, vec2};
 use std::path::PathBuf;
 
@@ -132,7 +133,14 @@ impl App {
                 item(ui, "Editar", "F4", Action::Edit);
             }
             if !e.is_parent {
-                item(ui, "Mostrar no Finder / Explorer", "", Action::Reveal);
+                let reveal = if cfg!(target_os = "macos") {
+                    "Mostrar no Finder"
+                } else if cfg!(windows) {
+                    "Mostrar no Explorer"
+                } else {
+                    "Abrir pasta no sistema"
+                };
+                item(ui, reveal, "", Action::Reveal);
             }
         }
         ui.separator();
@@ -156,7 +164,7 @@ impl App {
                 item(ui, if cur_marked { "Desmarcar" } else { "Marcar" }, "Insert / Espaço", Action::ToggleMark);
             }
         }
-        item(ui, "Selecionar tudo", "Cmd/Ctrl+A", Action::SelectAll);
+        item(ui, "Selecionar tudo", cmd!("A"), Action::SelectAll);
         item(ui, "Selecionar por tipo...", "+", Action::SelectGroup);
         item(ui, "Desmarcar por tipo...", "-", Action::UnselectGroup);
         item(ui, "Inverter seleção", "*", Action::InvertSelection);
@@ -164,18 +172,17 @@ impl App {
             item(ui, "Desmarcar tudo", "Ctrl+Shift+A", Action::UnselectAll);
         }
         ui.separator();
-        item(ui, "Copiar caminho", "Cmd/Ctrl+C", Action::CopyPath);
+        item(ui, "Copiar caminho", cmd!("C"), Action::CopyPath);
         if cur.as_ref().map(|e| e.is_dir).unwrap_or(false) {
             item(ui, "Calcular tamanho", "Ctrl+Espaço", Action::DirSizes);
         }
-        item(ui, "Permissões...", "Ctrl+X C", Action::Chmod);
+        item(ui, if cfg!(windows) { "Somente leitura..." } else { "Permissões..." }, "Ctrl+X C", Action::Chmod);
         item(ui, "Informações", "", Action::ShowInfo);
         ui.separator();
         item(ui, "Nova pasta...", "F7", Action::Mkdir);
-        item(ui, "Nova pasta...", "F7", Action::Mkdir);
         item(ui, "Novo arquivo...", "Shift+F4", Action::NewFile);
         ui.separator();
-        item(ui, "Conectar SCP / SSH...", "Cmd/Ctrl+K", Action::SshConnect(idx));
+        item(ui, "Conectar SCP / SSH...", cmd!("K"), Action::SshConnect(idx));
         if self.panels[idx].is_remote() {
             item(ui, "Desconectar SSH", "", Action::SshDisconnect(idx));
         }

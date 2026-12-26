@@ -6,10 +6,9 @@ use crate::app::{Action, App, Screen};
 use crate::fsutil::{self, Entry, FileKind};
 use crate::modern::fit;
 use crate::panel::ListMode;
-use crate::ui::{MenuItem, Metrics};
-use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, pos2, vec2};
+use crate::ui::Metrics;
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
 
-const TOP_TITLES: [&str; 5] = ["Esquerda", "Arquivo", "Comando", "Opções", "Direita"];
 const BLUE: Color32 = Color32::from_rgb(66, 142, 240);
 
 /// Tamanho no estilo do Finder: "185 bytes", "53 KB", "1,2 MB".
@@ -96,10 +95,9 @@ impl App {
         let full = ui.max_rect();
         let p = ui.painter().clone();
         p.rect_filled(full, 0.0, t.app_bg);
-        let mut actions: Vec<Action> = vec![];
 
         let full_screen = matches!(self.screen, Screen::Viewer(_) | Screen::Editor(_));
-        let top_h = if full_screen { 0.0 } else { 30.0 };
+        let top_h = if full_screen { 0.0 } else { 34.0 };
         let fkey_h = 38.0;
         let show_cmd = !full_screen && (!self.cmdline.is_empty() || self.cmd_job.is_some() || matches!(self.screen, Screen::Output));
         let cmd_h = if show_cmd { 28.0 } else { 0.0 };
@@ -131,60 +129,28 @@ impl App {
             }
         }
 
-        if !full_screen {
-            self.draw_top_native(ui, top, &mut actions);
-        }
+        // só a área dos títulos: clicar no resto da barra fecha o menu
+        let titles = if full_screen { top } else { self.draw_top_native(ui, top) };
         if show_cmd {
             self.draw_cmd_native(ui, cmd);
         }
         self.draw_fkeys_native(ui, fkeys);
 
-        for a in actions {
-            self.run_action(&ctx, a);
-        }
         if self.menu.is_some() {
-            self.draw_dropdown(&ctx, &mt, top);
+            self.draw_dropdown(&ctx, &mt, titles);
         }
         let at = pos2(full.center().x, fkeys.top() - 50.0);
         self.draw_flash(&ctx, &mt, at);
     }
 
-    fn draw_top_native(&mut self, ui: &mut egui::Ui, rect: Rect, actions: &mut Vec<Action>) {
+    fn draw_top_native(&mut self, ui: &mut egui::Ui, rect: Rect) -> Rect {
         let t = self.theme;
-        let p = ui.painter().clone();
+        let p = ui.painter();
         p.rect_filled(rect, 0.0, t.menubar_bg);
         p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, Color32::from_gray(22)));
-        let w = rect.width() / 5.0;
-        let menus: Vec<Vec<MenuItem>> = (0..5).map(|i| self.menu_items(i)).collect();
-        for (i, title) in TOP_TITLES.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(rect.left() + i as f32 * w, rect.top()), vec2(w, rect.height()));
-            if i > 0 {
-                p.line_segment([r.left_top() + vec2(0.0, 6.0), r.left_bottom() - vec2(0.0, 6.0)], Stroke::new(1.0, Color32::from_gray(58)));
-            }
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(4.0, 3.0))));
-            let btn = egui::Button::new(RichText::new(*title).color(t.menubar_fg))
-                .right_text(RichText::new("⌄").color(Color32::from_gray(190)))
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::NONE)
-                .min_size(vec2(r.width() - 8.0, r.height() - 6.0));
-            egui::containers::menu::MenuButton::from_button(btn).ui(&mut child, |ui| {
-                ui.set_min_width(240.0);
-                for it in &menus[i] {
-                    match it {
-                        MenuItem::Sep => {
-                            ui.separator();
-                        }
-                        MenuItem::Item { label, key, action, checked } => {
-                            let text = if *checked { format!("✔ {label}") } else { label.clone() };
-                            if ui.add(egui::Button::new(text).shortcut_text(*key)).clicked() {
-                                actions.push(*action);
-                                ui.close();
-                            }
-                        }
-                    }
-                }
-            });
-        }
+        let area = Rect::from_min_max(pos2(rect.left() + 6.0, rect.top()), rect.max);
+        let colors = (Color32::from_gray(226), Color32::from_rgb(62, 62, 66), t.cursor_bg, Color32::WHITE);
+        self.draw_menu_titles_gui(ui, area, colors)
     }
 
     fn draw_cmd_native(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -222,10 +188,10 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, l)| match (i, *l) {
-                (5, "Mover") => "Mover / Renomear",
-                (6, "NvPasta") => "Nova Pasta",
-                (7, "Apagar") => "Excluir",
-                (8, "Menus") => "Menu Superior",
+                (5, "Mover") => "Mover",
+                (6, "NvPasta") => "Nova pasta",
+                (7, "Apagar") => "Apagar",
+                (8, "Menus") => "Menus",
                 (_, l) => l,
             })
             .collect();
@@ -284,16 +250,17 @@ impl App {
         let list_box = Rect::from_min_max(pos2(rect.left(), header.bottom()), pos2(rect.right(), footer.top()));
         if active {
             p.rect_stroke(rect, 6.0, Stroke::new(2.0, accent), egui::StrokeKind::Inside);
-            p.rect_stroke(list_box.shrink2(vec2(0.0, 1.0)), 2.0, Stroke::new(2.0, accent), egui::StrokeKind::Inside);
         } else {
             p.rect_stroke(rect, 6.0, Stroke::new(1.0, Color32::from_gray(46)), egui::StrokeKind::Inside);
+        }
+        {
             p.line_segment([header.left_bottom(), header.right_bottom()], Stroke::new(1.0, Color32::from_gray(46)));
             p.line_segment([footer.left_top(), footer.right_top()], Stroke::new(1.0, Color32::from_gray(46)));
         }
 
         // cabeçalho: ponto, pasta, caminho, botão SSH e botão de histórico
         let cy = header.center().y;
-        let dim = Color32::from_gray(120);
+        let dim = Color32::from_gray(150);
         let is_remote = self.panels[idx].is_remote();
         p.circle_filled(
             pos2(header.left() + 13.0, cy),
@@ -387,7 +354,7 @@ impl App {
                 Align2::RIGHT_CENTER,
                 format!("{} livres de {}", finder_size(free), finder_size(total)),
                 small.clone(),
-                Color32::from_gray(110),
+                Color32::from_gray(150),
             );
         }
         if self.dirsize.as_ref().map(|d| d.side) == Some(idx) {
@@ -424,7 +391,9 @@ impl App {
         let sb_w = if need_scroll { 10.0 } else { 0.0 };
         let content = Rect::from_min_max(list.min, pos2(list.right() - sb_w, list.bottom()));
         self.geom[idx] = crate::app::PanelGeom { rect, list: content, row_h, rows, cols };
-        let badge_w = if long { 86.0 } else { 36.0 };
+        // no Windows as permissões locais são inventadas: selo só onde dizem algo
+        let show_perm = !cfg!(windows) || panel.is_remote();
+        let badge_w = if !show_perm { 0.0 } else if long { 86.0 } else { 36.0 };
         let x_badge = content.right() - badge_w - 6.0;
         let x_date_r = x_badge - 12.0;
         let date_font = FontId::proportional(13.0);
@@ -523,6 +492,9 @@ impl App {
             };
             p.text(pos2(x_size_r, row.center().y), Align2::RIGHT_CENTER, size_s, date_font.clone(), sub);
             p.text(pos2(x_date_r, row.center().y), Align2::RIGHT_CENTER, date_str(e.modified), date_font.clone(), sub);
+            if !show_perm {
+                continue;
+            }
             let badge = Rect::from_min_size(pos2(x_badge, row.center().y - 8.5), vec2(badge_w, 17.0));
             p.rect_filled(badge, 4.0, if sel { Color32::from_rgb(60, 110, 180) } else { Color32::from_gray(52) });
             let perm = if long { fsutil::perm_string(e)[1..].to_string() } else { owner_perm(e) };

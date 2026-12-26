@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
+    /// Trocar o painel para outra unidade (Windows).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Drive(usize, char),
     Help,
     UserMenu,
     View,
@@ -246,14 +249,29 @@ pub struct App {
     pub frame: u64,
     pub shot_requested: bool,
     pub flash: Option<(String, f64)>,
+    #[cfg_attr(windows, allow(dead_code))] // o prompt do Windows é só o caminho
     pub user: String,
+    #[cfg_attr(windows, allow(dead_code))] // o prompt do Windows é só o caminho
     pub host: String,
     pub side_search: String,
-    pub header_bottom: f32,
+    /// Posição x de cada título de menu (temas gráficos), para alinhar o menu suspenso.
+    pub menu_x: [f32; 5],
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> App {
+        #[cfg(windows)]
+        {
+            use eframe::egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+            let dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+            if let Ok(bytes) = std::fs::read(dir.join("Fonts\\segoeui.ttf")) {
+                cc.egui_ctx.add_font(FontInsert::new(
+                    "Segoe UI",
+                    egui::FontData::from_owned(bytes),
+                    vec![InsertFontFamily { family: egui::FontFamily::Proportional, priority: FontPriority::Highest }],
+                ));
+            }
+        }
         let mut app = App::with_ctx(&cc.egui_ctx, screenshot);
         if app.screenshot.is_none() && app.cfg.check_updates {
             app.start_update_check(false);
@@ -331,7 +349,7 @@ impl App {
             user: fsutil::user_name(),
             host: fsutil::host_name(),
             side_search: String::new(),
-            header_bottom: 0.0,
+            menu_x: [0.0; 5],
             cfg,
         };
         app.apply_font_size(egui_ctx);
@@ -394,6 +412,13 @@ impl App {
     pub fn run_action(&mut self, ctx: &egui::Context, a: Action) {
         self.menu = None;
         match a {
+            Action::Drive(side, c) => {
+                self.active = side;
+                if !self.act().chdir(PathBuf::from(format!("{c}:\\"))) {
+                    let err = self.act().error.take().unwrap_or_default();
+                    self.message("Unidade", err, true);
+                }
+            }
             Action::Help => self.open_modal(Modal::Help),
             Action::About => self.open_modal(Modal::About),
             Action::CheckUpdates => self.start_update_check(true),
@@ -627,7 +652,11 @@ impl App {
                     #[cfg(target_os = "macos")]
                     let r = std::process::Command::new("open").arg("-R").arg(&e.path).spawn().map(|_| ());
                     #[cfg(windows)]
-                    let r = std::process::Command::new("explorer").arg(format!("/select,{}", e.path.display())).spawn().map(|_| ());
+                    let r = {
+                        use std::os::windows::process::CommandExt;
+                        // argumento cru: com espaços, o Rust citaria "/select," junto
+                        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", e.path.display())).spawn().map(|_| ())
+                    };
                     #[cfg(all(unix, not(target_os = "macos")))]
                     let r = fsutil::open_default(e.path.parent().unwrap_or(&e.path));
                     if let Err(err) = r {
@@ -1189,7 +1218,11 @@ impl App {
         self.hist_nav = None;
         // comandos internos
         if cmd == "cd" || cmd.starts_with("cd ") {
-            let arg = cmd[2..].trim().trim_matches(|c| c == '"' || c == '\'');
+            let mut arg = cmd[2..].trim();
+            if cfg!(windows) {
+                arg = arg.strip_prefix("/d ").or_else(|| arg.strip_prefix("/D ")).unwrap_or(arg).trim();
+            }
+            let arg = arg.trim_matches(|c| c == '"' || c == '\'');
             let target = if arg.is_empty() || arg == "~" {
                 fsutil::home_dir().unwrap_or_else(|| PathBuf::from("/"))
             } else if arg == "-" {
@@ -1214,7 +1247,8 @@ impl App {
             return;
         }
         let dir = self.panels[self.active].path.clone();
-        self.output_log.push_str(&format!("{}@{}:{}$ {}\n", self.user, self.host, fsutil::tilde(&dir), cmd));
+        let prompt = self.prompt();
+        self.output_log.push_str(&format!("{prompt}{cmd}\n"));
         self.cmd_job = Some(jobs::start_command(cmd, dir, ctx.clone()));
         self.output_scroll_to_end = true;
     }
@@ -1256,6 +1290,8 @@ impl App {
                     self.cmdline.push_str(&t);
                 }
                 egui::Event::Copy => self.run_action(ctx, Action::CopyPath),
+                // Windows/Linux: o egui entrega Ctrl+X como "recortar" (Shift+Delete também gera Cut)
+                egui::Event::Cut if ctx.input(|i| i.modifiers.ctrl) => self.pending_ctrl_x = true,
                 _ => {}
             }
             if !self.modal.is_none() || !matches!(self.screen, Screen::Panels | Screen::Output) || self.menu.is_some() {
@@ -1602,7 +1638,8 @@ pub fn expand_tilde(s: &str) -> PathBuf {
     if s == "~" {
         return fsutil::home_dir().unwrap_or_default();
     }
-    if let Some(rest) = s.strip_prefix("~/") {
+    let rest = s.strip_prefix("~/").or_else(|| if cfg!(windows) { s.strip_prefix("~\\") } else { None });
+    if let Some(rest) = rest {
         return fsutil::home_dir().unwrap_or_default().join(rest);
     }
     PathBuf::from(s)

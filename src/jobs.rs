@@ -157,11 +157,22 @@ pub fn start_copy_move(kind: OpKind, sources: Vec<PathBuf>, dest: PathBuf, mode:
             } else {
                 dest.clone()
             };
-            if target == *s {
-                w.err(format!("{}: origem e destino são o mesmo", s.display()));
+            // canonicalize: "a.txt" e "A.txt" são o mesmo arquivo no Windows/macOS
+            let real = |p: &Path| fs::canonicalize(p).ok();
+            if target == *s || (real(&target).is_some() && real(&target) == real(s)) {
+                // mover mudando só maiúsculas/minúsculas é um renomear
+                if kind == OpKind::Move && is_case_rename(s, &target) {
+                    if let Err(e) = fs::rename(s, &target) {
+                        w.err(format!("{}: {}", s.display(), e));
+                    }
+                } else {
+                    w.err(format!("{}: origem e destino são o mesmo", s.display()));
+                }
                 continue;
             }
-            if s.is_dir() && target.starts_with(s) {
+            let inside = target.starts_with(s)
+                || matches!((real(&dest), real(s)), (Some(d), Some(o)) if d.starts_with(&o));
+            if s.is_dir() && inside {
                 w.err(format!("{}: não é possível copiar uma pasta para dentro dela mesma", s.display()));
                 continue;
             }
@@ -178,6 +189,19 @@ pub fn start_copy_move(kind: OpKind, sources: Vec<PathBuf>, dest: PathBuf, mode:
         ctx.request_repaint();
     });
     job
+}
+
+/// Os dois caminhos diferem só em maiúsculas/minúsculas (e o SO ignora a diferença)?
+pub fn is_case_rename(a: &Path, b: &Path) -> bool {
+    cfg!(any(windows, target_os = "macos")) && a != b && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+/// Apaga um arquivo ou link. No Windows, link para pasta e junction só saem com `remove_dir`.
+fn remove_link_or_file(p: &Path) -> std::io::Result<()> {
+    fs::remove_file(p).or_else(|e| {
+        let link = fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+        if link { fs::remove_dir(p) } else { Err(e) }
+    })
 }
 
 fn count(p: &Path, bytes: &mut u64, files: &mut u64) {
@@ -350,7 +374,7 @@ impl Worker {
         if !self.may_overwrite(src, dst) {
             return false;
         }
-        let _ = fs::remove_file(dst);
+        let _ = remove_link_or_file(dst);
         #[cfg(unix)]
         let r = std::os::unix::fs::symlink(&target, dst);
         #[cfg(windows)]
@@ -463,7 +487,7 @@ impl Worker {
                     let r = if src.is_dir() && !fs::symlink_metadata(src).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
                         fs::remove_dir_all(src)
                     } else {
-                        fs::remove_file(src)
+                        remove_link_or_file(src)
                     };
                     if let Err(e) = r {
                         self.err(format!("{}: {}", src.display(), e));
@@ -493,7 +517,7 @@ pub fn start_delete(sources: Vec<PathBuf>, to_trash: bool, ctx: egui::Context) -
                 fsutil::move_to_trash(&s)
             } else {
                 let is_real_dir = fs::symlink_metadata(&s).map(|m| m.is_dir()).unwrap_or(false);
-                if is_real_dir { fs::remove_dir_all(&s) } else { fs::remove_file(&s) }.map_err(|e| e.to_string())
+                if is_real_dir { fs::remove_dir_all(&s) } else { remove_link_or_file(&s) }.map_err(|e| e.to_string())
             };
             let mut p = progress.lock().unwrap();
             if let Err(e) = r {
@@ -542,10 +566,10 @@ pub fn start_find(start: PathBuf, pattern: String, content: String, case_sensiti
             for it in rd.flatten() {
                 let p = it.path();
                 let name = it.file_name().to_string_lossy().to_string();
-                if !hidden && name.starts_with('.') {
+                let Ok(m) = fs::symlink_metadata(&p) else { continue };
+                if !hidden && (name.starts_with('.') || fsutil::has_hidden_attr(&m)) {
                     continue;
                 }
-                let Ok(m) = fs::symlink_metadata(&p) else { continue };
                 st.lock().unwrap().scanned += 1;
                 if m.is_dir() {
                     subdirs.push(p.clone());
@@ -611,6 +635,22 @@ pub fn start_command(cmd: String, dir: PathBuf, ctx: egui::Context) -> CmdJob {
     let o = output.clone();
     let c = cmd.clone();
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        if c.trim_start().to_lowercase().starts_with("start ") {
+            use std::process::Stdio;
+            let r = fsutil::shell_command(&c)
+                .current_dir(&dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            *o.lock().unwrap() = Some(match r {
+                Ok(s) => (String::new(), s.code()),
+                Err(e) => (format!("Erro ao executar: {e}\n"), None),
+            });
+            ctx.request_repaint();
+            return;
+        }
         let res = fsutil::shell_command(&c)
             .current_dir(&dir)
             .env("TERM", "dumb")
@@ -700,7 +740,7 @@ pub fn start_compress(sources: Vec<PathBuf>, archive: PathBuf, format: ArchiveFo
         let result = match format {
             ArchiveFormat::Zip => zip_write(&mut w, &sources, &base, &archive),
             ArchiveFormat::TarGz => {
-                let mut c = std::process::Command::new("tar");
+                let mut c = fsutil::command("tar");
                 c.arg("-czf").arg(&archive).arg("-C").arg(&base);
                 for s in &sources {
                     c.arg(s.file_name().unwrap_or_default());
@@ -810,7 +850,7 @@ pub fn start_extract(archive: PathBuf, dest: PathBuf, mode: Overwrite, ctx: egui
                     p.current = archive.display().to_string();
                     p.dest = dest.display().to_string();
                 }
-                match std::process::Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&dest).output() {
+                match fsutil::command("tar").arg("-xf").arg(&archive).arg("-C").arg(&dest).output() {
                     Ok(o) if o.status.success() => Ok(()),
                     Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
                     Err(e) => Err(format!("não foi possível executar tar: {e}")),
@@ -923,6 +963,7 @@ pub fn start_scp_transfer(
     };
     let (job, progress, cancel) = Job::new(title);
     let (pause, skip) = (job.pause.clone(), job.skip.clone());
+    let dest = if cfg!(windows) && dst_ssh.is_some() { dest.replace('\\', "/") } else { dest };
 
     std::thread::spawn(move || {
         let total_files = sources.len() as u64;
