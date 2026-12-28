@@ -248,43 +248,43 @@ impl Theme {
             },
             ThemeKind::Modern => Theme {
                 panel_bg: rgb(255, 255, 255),
-                panel_fg: rgb(34, 36, 40),
-                border: rgb(218, 221, 226),
-                header_fg: rgb(70, 74, 82),
-                dir_fg: rgb(30, 54, 98),
+                panel_fg: rgb(26, 41, 65),
+                border: rgb(213, 222, 235),
+                header_fg: rgb(68, 85, 110),
+                dir_fg: rgb(26, 41, 65),
                 exec_fg: rgb(52, 125, 74),
                 link_fg: rgb(0, 120, 130),
                 archive_fg: rgb(140, 60, 150),
                 media_fg: rgb(0, 110, 130),
-                doc_fg: rgb(34, 36, 40),
+                doc_fg: rgb(26, 41, 65),
                 temp_fg: rgb(110, 110, 110),
-                source_fg: rgb(34, 36, 40),
-                marked_fg: rgb(170, 90, 0),
-                cursor_bg: rgb(46, 78, 126),
+                source_fg: rgb(26, 41, 65),
+                marked_fg: rgb(139, 72, 3),
+                cursor_bg: rgb(31, 93, 207),
                 cursor_fg: rgb(255, 255, 255),
-                cursor_inactive_bg: rgb(228, 233, 241),
-                title_active_bg: rgb(46, 78, 126),
+                cursor_inactive_bg: rgb(235, 240, 247),
+                title_active_bg: rgb(31, 93, 207),
                 title_active_fg: rgb(255, 255, 255),
-                menubar_bg: rgb(46, 78, 126),
+                menubar_bg: rgb(20, 36, 63),
                 menubar_fg: rgb(255, 255, 255),
                 fkey_num_bg: rgb(255, 255, 255),
-                fkey_num_fg: rgb(46, 78, 126),
+                fkey_num_fg: rgb(31, 93, 207),
                 fkey_lbl_bg: rgb(228, 230, 234),
-                fkey_lbl_fg: rgb(34, 36, 40),
+                fkey_lbl_fg: rgb(26, 41, 65),
                 cmd_bg: rgb(255, 255, 255),
-                cmd_fg: rgb(34, 36, 40),
+                cmd_fg: rgb(26, 41, 65),
                 hint_fg: rgb(110, 114, 120),
                 dialog_bg: rgb(255, 255, 255),
-                dialog_fg: rgb(34, 36, 40),
-                input_bg: rgb(246, 247, 249),
+                dialog_fg: rgb(26, 41, 65),
+                input_bg: rgb(247, 249, 253),
                 error_bg: rgb(176, 58, 58),
                 viewer_bg: rgb(255, 255, 255),
-                viewer_fg: rgb(34, 36, 40),
+                viewer_fg: rgb(26, 41, 65),
                 viewer_hl: rgb(255, 230, 120),
-                app_bg: rgb(238, 240, 244),
-                muted_fg: rgb(108, 112, 120),
-                accent: rgb(46, 78, 126),
-                marked_bg: rgb(255, 243, 205),
+                app_bg: rgb(242, 245, 250),
+                muted_fg: rgb(85, 103, 128),
+                accent: rgb(31, 93, 207),
+                marked_bg: rgb(255, 244, 212),
             },
         }
     }
@@ -351,33 +351,33 @@ impl Theme {
 
     fn apply_modern(&self, ctx: &egui::Context) {
         let mut v = egui::Visuals::light();
-        let r4 = egui::CornerRadius::same(4);
+        let radius = egui::CornerRadius::same(6);
         v.window_corner_radius = egui::CornerRadius::same(8);
         v.menu_corner_radius = egui::CornerRadius::same(6);
         v.window_fill = self.dialog_bg;
         v.panel_fill = self.app_bg;
         v.override_text_color = Some(self.panel_fg);
         v.extreme_bg_color = self.input_bg;
-        v.window_stroke = egui::Stroke::new(1.0, rgb(205, 209, 215));
+        v.window_stroke = egui::Stroke::new(1.0, rgb(205, 216, 230));
         v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(45) };
         v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(40) };
-        v.selection.bg_fill = rgb(196, 212, 238);
+        v.selection.bg_fill = rgb(210, 228, 255);
         v.selection.stroke = egui::Stroke::new(1.0, self.accent);
         v.hyperlink_color = self.accent;
         let w = &mut v.widgets;
         for st in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            st.corner_radius = r4;
+            st.corner_radius = radius;
         }
         w.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
-        w.inactive.weak_bg_fill = rgb(230, 232, 236);
+        w.inactive.weak_bg_fill = rgb(239, 244, 250);
         w.inactive.bg_fill = rgb(222, 225, 230);
         w.inactive.bg_stroke = egui::Stroke::new(1.0, rgb(204, 208, 214));
-        w.hovered.weak_bg_fill = rgb(216, 223, 235);
-        w.hovered.bg_fill = rgb(216, 223, 235);
+        w.hovered.weak_bg_fill = rgb(222, 234, 253);
+        w.hovered.bg_fill = rgb(222, 234, 253);
         w.hovered.bg_stroke = egui::Stroke::new(1.0, self.accent);
-        w.active.weak_bg_fill = rgb(200, 212, 232);
-        w.active.bg_fill = rgb(200, 212, 232);
-        w.open.weak_bg_fill = rgb(216, 223, 235);
+        w.active.weak_bg_fill = rgb(202, 222, 253);
+        w.active.bg_fill = rgb(202, 222, 253);
+        w.open.weak_bg_fill = rgb(222, 234, 253);
         ctx.all_styles_mut(|s| {
             s.visuals = v.clone();
             s.spacing.item_spacing = egui::vec2(8.0, 6.0);

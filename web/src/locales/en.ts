@@ -24,7 +24,7 @@ const en: typeof pt = {
   features: {
     title: 'Features',
     items: [
-      { t: 'Three visual styles', d: 'Native dark (default), Modern with a sidebar, and Classic, the terminal blue.' },
+      { t: 'Three visual styles', d: 'Modern with a sidebar (default), Native dark, and Classic in terminal blue.' },
       { t: 'Full F1–F10 bar', d: 'Help, user menu, text and hex viewer, editor, copy, move, new folder, delete, menu and quit.' },
       { t: 'Advanced selection', d: 'Insert, Space, Shift+click, Cmd/Ctrl+click, + and - by pattern, * to invert. Works with external keyboards on the Mac.' },
       { t: 'ZIP and TAR.GZ', d: 'Compress and extract without leaving the panes.' },

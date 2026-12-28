@@ -1,33 +1,29 @@
-//! Interface gráfica moderna: cabeçalho azul com botões, barra lateral de locais,
-//! cartões brancos para os dois painéis e barra de status.
+//! Tema moderno. As áreas de interação usam os mesmos retângulos do desenho.
+mod icons;
 
 use crate::app::{Action, App, Screen};
-use crate::fsutil::{self, FileKind};
+use crate::fsutil;
+use crate::native::finder_size;
 use crate::panel::{ListMode, SortBy};
 use crate::ui::{Metrics, cmd};
-use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, pos2, vec2};
-use std::path::PathBuf;
+use eframe::egui::{self, Align2, Color32, FontId, Id, Margin, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use icons::{Icon, file_icon};
+use std::path::{Path, PathBuf};
 
 pub const SEARCH_ID: &str = "sidebar_search";
-
-const NAVY: Color32 = Color32::from_rgb(46, 78, 126);
 const WHITE: Color32 = Color32::WHITE;
-
-fn header_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).color(WHITE))
-            .fill(Color32::from_white_alpha(22))
-            .stroke(Stroke::NONE)
-            .corner_radius(4),
-    )
+const BLUE_TINT: Color32 = rgb(228, 238, 255);
+const INK: Color32 = rgb(49, 68, 94);
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
 }
 
-fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add(egui::Button::new(RichText::new(label).color(WHITE)).fill(NAVY).corner_radius(4))
+fn area(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
 
-fn card_frame(t: &crate::theme::Theme) -> egui::Frame {
-    egui::Frame::new().fill(t.panel_bg).stroke(Stroke::new(1.0, t.border)).corner_radius(6).inner_margin(Margin::symmetric(16, 12))
+fn divider(p: &egui::Painter, rect: Rect, color: Color32) {
+    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1., color));
 }
 
 /// Corta o texto para caber na largura, terminando em "…".
@@ -50,38 +46,43 @@ pub fn fit(painter: &egui::Painter, text: &str, font: &FontId, max_w: f32) -> St
     chars[..lo].iter().collect::<String>() + "…"
 }
 
-fn paint_icon(p: &egui::Painter, at: egui::Pos2, kind: FileKind, is_parent: bool, on_dark: bool) {
-    match kind {
-        FileKind::Dir => {
-            let c = if on_dark { Color32::from_rgb(250, 214, 120) } else { Color32::from_rgb(226, 170, 60) };
-            p.rect_filled(Rect::from_min_size(at + vec2(0.0, 0.0), vec2(7.0, 4.0)), 1.5, c);
-            p.rect_filled(Rect::from_min_size(at + vec2(0.0, 2.5), vec2(16.0, 11.0)), 2.0, c);
-            if is_parent {
-                let m = at + vec2(8.0, 8.0);
-                let col = if on_dark { NAVY } else { WHITE };
-                p.line_segment([m + vec2(0.0, -3.5), m + vec2(0.0, 3.5)], Stroke::new(1.5, col));
-                p.line_segment([m + vec2(-3.0, -0.5), m + vec2(0.0, -3.5)], Stroke::new(1.5, col));
-                p.line_segment([m + vec2(3.0, -0.5), m + vec2(0.0, -3.5)], Stroke::new(1.5, col));
-            }
-        }
-        _ => {
-            let (fill, stroke) = match kind {
-                FileKind::Archive => (Color32::from_rgb(222, 200, 240), Color32::from_rgb(140, 60, 150)),
-                FileKind::Media => (Color32::from_rgb(200, 232, 236), Color32::from_rgb(0, 110, 130)),
-                FileKind::Exec => (Color32::from_rgb(208, 236, 214), Color32::from_rgb(52, 125, 74)),
-                FileKind::Doc => (Color32::from_rgb(214, 226, 246), NAVY),
-                FileKind::Link => (Color32::from_rgb(210, 238, 240), Color32::from_rgb(0, 120, 130)),
-                _ => (Color32::from_rgb(244, 245, 247), Color32::from_rgb(150, 155, 165)),
-            };
-            let r = Rect::from_min_size(at + vec2(2.0, -1.0), vec2(12.0, 15.0));
-            p.rect_filled(r, 1.5, fill);
-            p.rect_stroke(r, 1.5, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-            for k in 0..3 {
-                let y = r.top() + 5.0 + k as f32 * 3.0;
-                p.line_segment([pos2(r.left() + 3.0, y), pos2(r.right() - 3.0, y)], Stroke::new(1.0, stroke.gamma_multiply(0.6)));
-            }
-        }
+/// Mantém visível a parte mais recente do comando ou o fim de um caminho.
+fn tail(p: &egui::Painter, text: &str, font: &FontId, width: f32) -> String {
+    fit(p, &text.chars().rev().collect::<String>(), font, width).chars().rev().collect()
+}
+
+#[derive(Clone, Copy)]
+enum Style {
+    Plain,
+    Muted,
+    Selected,
+    OnNavy,
+    Primary,
+}
+
+fn tool(ui: &mut egui::Ui, r: Rect, icon: Icon, label: &str, tip: &str, style: Style) -> bool {
+    let enabled = !matches!(style, Style::Muted);
+    let resp = ui.interact(r, ui.id().with(("tool", tip)), if enabled { Sense::click() } else { Sense::hover() });
+    let hover = resp.hovered();
+    let clear = Color32::TRANSPARENT;
+    let (fg, bg) = match style {
+        Style::Plain => (INK, if hover { BLUE_TINT } else { clear }),
+        Style::Muted => (rgb(151, 163, 181), clear),
+        Style::Selected => (rgb(26, 82, 187), if hover { rgb(213, 229, 255) } else { BLUE_TINT }),
+        Style::OnNavy => (WHITE, Color32::from_white_alpha(if hover { 45 } else { 21 })),
+        Style::Primary => (WHITE, if hover { rgb(50, 120, 255) } else { rgb(35, 103, 231) }),
+    };
+    let p = ui.painter();
+    p.rect_filled(r, 6, bg);
+    let font = FontId::proportional(13.5);
+    let w = if label.is_empty() { 0. } else { p.layout_no_wrap(label.into(), font.clone(), fg).size().x + 8. };
+    let center = r.center() - vec2(w * 0.5, 0.);
+    icon.draw(p, center, fg);
+    if w > 0. {
+        p.text(center + vec2(16., 0.), Align2::LEFT_CENTER, label, font, fg);
     }
+    let resp = resp.on_hover_text(tip);
+    enabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 impl App {
@@ -89,182 +90,279 @@ impl App {
         let ctx = ui.ctx().clone();
         let mt = self.metrics(ui);
         let t = self.theme;
-        let mut actions: Vec<Action> = vec![];
-
-        // ---------------- cabeçalho
-        let mut titles = Rect::NOTHING;
-        egui::Panel::top("m_header")
-            .frame(egui::Frame::new().fill(NAVY).inner_margin(Margin { left: 16, right: 16, top: 10, bottom: 10 }))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    ui.label(RichText::new("Midnight Rust Commander").size(19.0).strong().color(WHITE));
-                    ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).size(11.0).color(Color32::from_white_alpha(170)));
-                    ui.add_space(14.0);
-                    let avail = ui.available_rect_before_wrap();
-                    let area = Rect::from_min_size(avail.min, vec2(avail.width(), 28.0));
-                    let colors = (WHITE, Color32::from_rgb(66, 98, 146), WHITE, Color32::from_rgb(34, 36, 40));
-                    titles = self.draw_menu_titles_gui(ui, area, colors);
-                    ui.advance_cursor_after_rect(titles);
-                    ui.add_space(14.0);
-                    let tools: [(&str, &str, Action); 6] = [
-                        ("SCP / SSH", concat!("Conectar a servidor SCP/SSH (", cmd!("K"), ")"), Action::SshConnect(self.active)),
-                        ("Nova pasta", "Criar pasta (F7)", Action::Mkdir),
-                        ("Copiar", "Copiar para o outro painel (F5)", Action::Copy),
-                        ("Mover", "Mover ou renomear para o outro painel (F6)", Action::Move),
-                        ("Apagar", "Enviar para a Lixeira (F8)", Action::Delete),
-                        ("Buscar arquivos", "Buscar por nome ou conteúdo (Ctrl+F)", Action::FindFile),
-                    ];
-                    for (label, tip, a) in tools {
-                        if header_button(ui, label).on_hover_text(tip).clicked() {
-                            actions.push(a);
-                        }
-                    }
-                });
-            });
-
-        // ---------------- barra de status
-        let (n_items, n_dirs, marked) = {
-            let p = &self.panels[self.active];
-            let n = p.entries.iter().filter(|e| !e.is_parent).count();
-            let d = p.entries.iter().filter(|e| e.is_dir && !e.is_parent).count();
-            (n, d, p.marked_summary())
-        };
-        let space = self.panels[self.active].space;
-        let act_path = fsutil::tilde(&self.panels[self.active].path);
-        egui::Panel::bottom("m_status")
-            .frame(egui::Frame::new().fill(Color32::from_rgb(232, 234, 238)).inner_margin(Margin::symmetric(14, 6)))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let mut s = format!("{} itens · {} pastas", n_items, n_dirs);
-                    if let Some((bytes, count)) = marked {
-                        s.push_str(&format!(" · {} selecionados ({})", count, fsutil::human_size(bytes)));
-                    }
-                    if self.cmd_job.is_some() {
-                        s.push_str(" · executando comando...");
-                    }
-                    if self.dirsize.is_some() {
-                        s.push_str(" · calculando tamanhos...");
-                    }
-                    ui.label(RichText::new(s).size(12.5).color(t.panel_fg));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let free = space
-                            .map(|(f, tot)| format!("Livre: {} de {}  ·  ", fsutil::human_size(f), fsutil::human_size(tot)))
-                            .unwrap_or_default();
-                        ui.label(RichText::new(format!("{free}Pasta ativa: {act_path}")).size(12.0).color(t.muted_fg));
-                    });
-                });
-            });
-
-        // ---------------- barra lateral
-        egui::Panel::left("m_side")
-            .resizable(true)
-            .default_size(260.0)
-            .size_range(190.0..=420.0)
-            .frame(egui::Frame::new().fill(WHITE).inner_margin(Margin::symmetric(12, 12)).stroke(Stroke::new(1.0, t.border)))
-            .show(ui, |ui| {
-                self.draw_sidebar(ui, &mut actions);
-            });
-
-        // ---------------- área central
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            let full = ui.max_rect();
-            ui.painter().rect_filled(full, 0.0, t.app_bg);
-            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(full.shrink2(vec2(14.0, 12.0))));
-            self.draw_center_modern(&mut inner, &mt, &mut actions);
+        let full = ui.max_rect();
+        let mut actions = vec![];
+        let top = area(full.left(), full.top(), full.width(), 54.);
+        let titles = self.modern_header(ui, top, &mut actions);
+        let keys = area(full.left(), full.bottom() - 44., full.width(), 44.);
+        let body = Rect::from_min_max(top.left_bottom(), keys.right_top());
+        ui.painter().rect_filled(body, 0, t.app_bg);
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        if self.menu.is_some() || !self.modal.is_none() || self.job_blocks() {
+            content.disable();
+        }
+        let side_id = Id::new("modern_sidebar");
+        let wide = full.width() >= 1000.;
+        let visible = ctx.data(|d| d.get_temp::<bool>(side_id.with(wide))).unwrap_or(wide);
+        if visible {
+            egui::Panel::left("modern_places")
+                .resizable(true)
+                .default_size(212.)
+                .size_range(184.0..=(full.width() - 560.).min(340.))
+                .frame(egui::Frame::new().fill(rgb(249, 251, 254)).inner_margin(Margin::symmetric(12, 12)))
+                .show(&mut content, |ui| self.draw_sidebar(ui, &mut actions));
+        } else {
+            ctx.memory_mut(|m| m.surrender_focus(Id::new(SEARCH_ID)));
+        }
+        egui::CentralPanel::no_frame().show(&mut content, |ui| {
+            let center = ui.max_rect().shrink2(vec2(12., 0.));
+            let bar = area(center.left(), center.top(), center.width(), 54.);
+            if self.modern_toolbar(ui, bar, visible, &mut actions) {
+                ctx.data_mut(|d| d.insert_temp(side_id.with(wide), !visible));
+            }
+            let cmd = area(center.left(), center.bottom() - 48., center.width(), 38.);
+            let mut cards = Rect::from_min_max(bar.left_bottom(), cmd.right_top() - vec2(0., 8.));
+            if matches!(self.screen, Screen::Output) {
+                ui.painter().rect_filled(cards, 8, t.panel_bg);
+                self.draw_output(ui, &mt, cards.shrink(8.));
+            } else {
+                if cards.height() > 320. {
+                    let detail = area(cards.left(), cards.bottom() - 48., cards.width(), 48.);
+                    self.modern_selection(ui, detail, &mut actions);
+                    cards.max.y -= 48.;
+                }
+                let w = (cards.width() - 12.) / 2.;
+                for idx in 0..2 {
+                    let rect = area(cards.left() + idx as f32 * (w + 12.), cards.top(), w, cards.height());
+                    ui.push_id(idx, |ui| self.draw_panel_modern(ui, &mt, rect, idx, &mut actions));
+                }
+            }
+            self.draw_cmd_modern(ui, cmd);
         });
-
-        for a in actions {
-            self.run_action(&ctx, a);
+        let key = self.modern_keys(ui, keys);
+        if self.menu.is_none() && self.modal.is_none() && !self.job_blocks() {
+            if let Some(n) = key {
+                self.fkey(&ctx, n);
+            }
+            for a in actions {
+                self.run_action(&ctx, a);
+            }
         }
         if self.menu.is_some() {
             self.draw_dropdown(&ctx, &mt, titles);
         }
-        let at = pos2(ctx.content_rect().center().x, ctx.content_rect().bottom() - 80.0);
-        self.draw_flash(&ctx, &mt, at);
+        self.draw_flash(&ctx, &mt, pos2(full.center().x, full.bottom() - 110.));
+    }
+
+    fn modern_header(&mut self, ui: &mut egui::Ui, r: Rect, actions: &mut Vec<Action>) -> Rect {
+        let t = self.theme;
+        let p = ui.painter().clone();
+        p.rect_filled(r, 0, t.menubar_bg);
+        let mark = pos2(r.left() + 30., r.center().y);
+        p.rect_filled(Rect::from_center_size(mark, vec2(30., 30.)), 8, rgb(42, 107, 230));
+        Icon::Panels.draw(&p, mark, WHITE);
+        let name = if r.width() < 950. { "MRC" } else { "Midnight Rust Commander" };
+        let brand = p.text(mark + vec2(25., 0.), Align2::LEFT_CENTER, name, FontId::proportional(17.), WHITE);
+        let menu = area(brand.right() + 24., r.top() + 12., 410., 30.);
+        let titles = self.draw_menu_titles_gui(ui, menu, (WHITE, rgb(44, 65, 98), WHITE, t.panel_fg));
+        let mut x = r.right() - 16.;
+        let full = x - titles.right() > 355.;
+        for (icon, label, w, tip, style, action) in [
+            (Icon::Plus, "Nova pasta", 120., "Criar pasta (F7)", Style::Primary, Action::Mkdir),
+            (Icon::Search, "Buscar", 96., "Buscar arquivos (Ctrl+F)", Style::OnNavy, Action::FindFile),
+            (
+                Icon::Server,
+                "SCP / SSH",
+                112.,
+                concat!("Conectar via SCP / SSH (", cmd!("K"), ")"),
+                Style::OnNavy,
+                Action::SshConnect(self.active),
+            ),
+        ] {
+            let width = if full { w } else { 36. };
+            x -= width;
+            if tool(ui, area(x, r.top() + 10., width, 34.), icon, if full { label } else { "" }, tip, style) {
+                actions.push(action);
+            }
+            x -= 8.;
+        }
+        titles
+    }
+
+    fn modern_toolbar(&mut self, ui: &mut egui::Ui, r: Rect, visible: bool, actions: &mut Vec<Action>) -> bool {
+        let mut x = r.left();
+        let mut slot = |w| {
+            let rect = area(x, r.top() + 11., w, 32.);
+            x += w + 3.;
+            rect
+        };
+        let toggle =
+            tool(ui, slot(32.), Icon::Side, "", if visible { "Recolher barra lateral" } else { "Mostrar barra lateral" }, Style::Plain);
+        let a = self.active;
+        let nav = |enabled| if enabled { Style::Plain } else { Style::Muted };
+        let p = &mut self.panels[a];
+        if tool(ui, slot(32.), Icon::Back, "", "Voltar (Alt+Y)", nav(p.hist_pos > 0)) {
+            p.history_back();
+        }
+        if tool(ui, slot(32.), Icon::Next, "", "Avançar (Alt+U)", nav(p.hist_pos + 1 < p.history.len())) {
+            p.history_forward();
+        }
+        if tool(ui, slot(32.), Icon::Up, "", "Pasta acima (Backspace)", Style::Plain) {
+            p.go_parent();
+        }
+        if tool(ui, slot(32.), Icon::Reload, "", "Atualizar (Ctrl+R)", Style::Plain) {
+            actions.push(Action::Reload);
+        }
+        if tool(ui, slot(32.), Icon::Swap, "", "Trocar painéis (Ctrl+U)", Style::Plain) {
+            actions.push(Action::Swap);
+        }
+        let selected = |on| if on { Style::Selected } else { Style::Plain };
+        let wide = r.width() >= 744.;
+        if tool(
+            ui,
+            slot(if wide { 95. } else { 32. }),
+            Icon::Eye,
+            if wide { "Ocultos" } else { "" },
+            "Mostrar arquivos ocultos (Ctrl+H)",
+            selected(self.cfg.show_hidden),
+        ) {
+            actions.push(Action::ToggleHidden);
+        }
+        let other = 1 - a;
+        let mode = self.panels[other].mode;
+        let output = matches!(self.screen, Screen::Output);
+        let mut right = r.right();
+        for (icon, label, w, tip, target) in [
+            (Icon::Terminal, "Saída", 82., "Saída dos comandos (Ctrl+O)", None),
+            (Icon::Preview, "Prévia", 88., "Visualização rápida", Some(ListMode::QuickView)),
+            (Icon::Info, "Informações", 126., "Informações do item", Some(ListMode::Info)),
+            (Icon::Panels, "Arquivos", 106., "Exibir os dois painéis", Some(ListMode::Full)),
+        ] {
+            let on = match target {
+                None => output,
+                Some(ListMode::Full) => !output && !matches!(mode, ListMode::Info | ListMode::QuickView),
+                Some(m) => !output && mode == m,
+            };
+            let width = if wide { w } else { 36. };
+            right -= width;
+            if tool(ui, area(right, r.top() + 11., width, 32.), icon, if wide { label } else { "" }, tip, selected(on)) {
+                if let Some(m) = target {
+                    self.screen = Screen::Panels;
+                    if m != ListMode::Full || matches!(mode, ListMode::Info | ListMode::QuickView) {
+                        actions.push(Action::SetMode(other, if on { ListMode::Full } else { m }));
+                    }
+                } else {
+                    actions.push(Action::ShowOutput);
+                }
+            }
+            right -= 3.;
+        }
+        toggle
     }
 
     fn draw_sidebar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let t = self.theme;
-        ui.label(RichText::new("Locais").size(19.0).color(NAVY));
-        ui.add_space(4.0);
-        let resp = ui.add(
+        let (search, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
+        let id = Id::new(SEARCH_ID);
+        let focused = ui.memory(|m| m.has_focus(id));
+        ui.painter().rect_filled(search, 7, WHITE);
+        ui.painter().rect_stroke(search, 7, Stroke::new(1., if focused { t.accent } else { t.border }), StrokeKind::Inside);
+        Icon::Search.draw(ui.painter(), search.left_center() + vec2(17., 0.), t.muted_fg);
+        let resp = ui.put(
+            search.shrink2(vec2(6., 7.)).with_min_x(search.left() + 32.),
             egui::TextEdit::singleline(&mut self.side_search)
-                .id(egui::Id::new(SEARCH_ID))
-                .hint_text("Buscar pasta ou favorito")
+                .frame(egui::Frame::NONE)
+                .font(FontId::proportional(13.))
+                .id(id)
+                .hint_text("Filtrar locais")
                 .desired_width(f32::INFINITY),
         );
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if (focused || resp.has_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.side_search.clear();
             resp.surrender_focus();
         }
-        ui.add_space(6.0);
-
         let q = self.side_search.trim().to_lowercase();
-        let matches = |p: &PathBuf| q.is_empty() || p.to_string_lossy().to_lowercase().contains(&q);
-        let mut sections: Vec<(&str, Vec<PathBuf>)> = vec![];
-        sections.push(("FAVORITOS", self.cfg.hotlist.iter().filter(|p| matches(p)).cloned().collect()));
-        sections.push(("VOLUMES", volumes().into_iter().filter(|p| matches(p)).collect()));
+        let home = fsutil::home_dir();
+        let matches = |p: &PathBuf| {
+            q.is_empty() || p.to_string_lossy().to_lowercase().contains(&q) || place(p, home.as_deref()).1.to_lowercase().contains(&q)
+        };
         let mut recent: Vec<PathBuf> = vec![];
-        for p in self.panels[self.active].history.iter().rev() {
-            if !recent.contains(p) && !self.cfg.hotlist.contains(p) {
-                recent.push(p.clone());
+        for path in self.panels[self.active].history.iter().rev() {
+            if !recent.contains(path) && !self.cfg.hotlist.contains(path) && matches(path) {
+                recent.push(path.clone());
             }
-            if recent.len() >= 6 {
+            if recent.len() == 6 {
                 break;
             }
         }
-        sections.push(("RECENTES", recent.into_iter().filter(|p| matches(p)).collect()));
-
-        // digitou um caminho existente: oferece ir direto
+        let sections = [
+            ("FAVORITOS", self.cfg.hotlist.iter().filter(|p| matches(p)).cloned().collect::<Vec<_>>()),
+            ("VOLUMES", volumes().into_iter().filter(matches).collect()),
+            ("RECENTES", recent),
+        ];
         let typed = crate::app::expand_tilde(self.side_search.trim());
-        let typed_dir = !self.side_search.trim().is_empty() && typed.is_absolute() && typed.is_dir();
-        let mut go: Option<PathBuf> = None;
+        let typed_dir = !q.is_empty() && typed.is_absolute() && typed.is_dir();
+        let mut go = None;
         if enter {
-            if typed_dir {
-                go = Some(typed.clone());
-            } else if let Some(p) = sections.iter().flat_map(|s| s.1.iter()).next() {
-                go = Some(p.clone());
-            }
+            go = if typed_dir { Some(typed.clone()) } else { sections.iter().flat_map(|s| s.1.iter()).next().cloned() };
         }
-
-        let active_path = self.panels[self.active].path.clone();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 36.0).show(ui, |ui| {
-            if typed_dir {
-                if side_item(ui, &t, "Ir para esta pasta", &fsutil::tilde(&typed), false).clicked() {
-                    go = Some(typed.clone());
-                }
+        let panel = &self.panels[self.active];
+        let height = ui.available_height() - 46.;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(height).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            if typed_dir && side_item(ui, &t, Icon::Folder, "Ir para esta pasta", &fsutil::tilde(&typed), false).clicked() {
+                go = Some(typed.clone());
             }
-            ui.add_space(4.0);
-            ui.label(RichText::new("REMOTO (SCP / SSH)").size(11.0).strong().color(t.muted_fg));
-            if side_item(ui, &t, "Conectar SCP / SSH...", "Gerenciador estilo WinSCP", false).clicked() {
-                actions.push(Action::SshConnect(self.active));
-            }
-            if self.panels[self.active].is_remote() {
-                let auth = self.panels[self.active].ssh.as_ref().map(|s| s.label()).unwrap_or_default();
-                if side_item(ui, &t, "Desconectar SSH", &auth, true).clicked() {
-                    actions.push(Action::SshDisconnect(self.active));
-                }
-            }
-            for (title, list) in &sections {
-                if list.is_empty() {
+            for (title, paths) in &sections {
+                if paths.is_empty() && *title != "FAVORITOS" {
                     continue;
                 }
-                ui.add_space(6.0);
-                ui.label(RichText::new(*title).size(11.0).color(t.muted_fg).strong());
-                for p in list {
-                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
-                    let sub = fsutil::tilde(p);
-                    if side_item(ui, &t, &name, &sub, *p == active_path).clicked() {
-                        go = Some(p.clone());
+                ui.add_space(12.);
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+                ui.painter().text(r.left_center() + vec2(9., 0.), Align2::LEFT_CENTER, title, FontId::proportional(11.5), t.muted_fg);
+                if *title == "FAVORITOS"
+                    && tool(
+                        ui,
+                        area(r.right() - 28., r.top(), 28., 28.),
+                        Icon::Plus,
+                        "",
+                        "Adicionar pasta atual aos favoritos",
+                        Style::Plain,
+                    )
+                {
+                    actions.push(Action::AddHotlist);
+                }
+                for path in paths {
+                    let (icon, mut name) = place(path, home.as_deref());
+                    let icon = match *title {
+                        "VOLUMES" => {
+                            if path == Path::new("/") {
+                                name = "Disco local".into();
+                            }
+                            Icon::Drive
+                        }
+                        "RECENTES" => Icon::Clock,
+                        _ => icon,
+                    };
+                    if side_item(ui, &t, icon, &name, &fsutil::tilde(path), *path == panel.path).clicked() {
+                        go = Some(path.clone());
                     }
                 }
             }
+            if !typed_dir && sections.iter().all(|s| s.1.is_empty()) {
+                ui.weak("Nenhum local encontrado");
+            }
         });
-        ui.add_space(4.0);
-        if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("+ Favoritar pasta atual")).clicked() {
-            actions.push(Action::AddHotlist);
+        ui.add_space(6.);
+        if let Some(ssh) = &panel.ssh {
+            if side_item(ui, &t, Icon::Server, "Desconectar SSH", &ssh.label(), true).clicked() {
+                actions.push(Action::SshDisconnect(self.active));
+            }
+        } else if side_item(ui, &t, Icon::Settings, "Configurações", concat!("Midnight Rust Commander v", env!("CARGO_PKG_VERSION")), false)
+            .clicked()
+        {
+            actions.push(Action::Config);
         }
         if let Some(p) = go {
             self.side_search.clear();
@@ -276,379 +374,377 @@ impl App {
         }
     }
 
-    fn draw_center_modern(&mut self, ui: &mut egui::Ui, mt: &Metrics, actions: &mut Vec<Action>) {
+    fn modern_selection(&mut self, ui: &mut egui::Ui, r: Rect, actions: &mut Vec<Action>) {
         let t = self.theme;
-
-        // cartão do item selecionado
-        let cur = self.panels[self.active].current().cloned();
-        card_frame(&t).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                let title = match &cur {
-                    Some(e) if e.is_parent => "Pasta acima".to_string(),
-                    Some(e) => e.name.clone(),
-                    None => "(pasta vazia)".to_string(),
-                };
-                let w = (ui.available_width() * 0.45).max(160.0);
-                let font = FontId::proportional(22.0);
-                let shown = fit(ui.painter(), &title, &font, w);
-                ui.label(RichText::new(shown).font(font).color(t.panel_fg)).on_hover_text(&title);
-                ui.add_space(10.0);
-                let is_dir = cur.as_ref().map(|e| e.is_dir).unwrap_or(false);
-                if primary_button(ui, if is_dir { "Abrir pasta" } else { "Abrir" }).clicked() {
-                    if is_dir {
-                        self.enter_current();
-                    } else {
-                        actions.push(Action::OpenDefault);
-                    }
+        let Some(e) = self.panels[self.active].current() else { return };
+        let wide = r.width() > 930.;
+        let mut right = r.right();
+        let mut open = false;
+        for (icon, label, w, tip, action) in [
+            (Icon::Lock, if cfg!(windows) { "Só leitura" } else { "Permissões" }, 114., "Permissões do item", Some(Action::Chmod)),
+            (Icon::Copy, "Copiar caminho", 143., "Copiar caminho", Some(Action::CopyPath)),
+            (Icon::Edit, "Renomear", 109., "Renomear aqui (Shift+F6)", Some(Action::RenameHere)),
+            (Icon::Link, "Abrir", 82., "Abrir (Enter)", None),
+        ] {
+            let width = if wide || action.is_none() { w } else { 34. };
+            right -= width;
+            let style = if e.is_parent && matches!(action, Some(Action::Chmod | Action::RenameHere)) { Style::Muted } else { Style::Plain };
+            if tool(ui, area(right, r.top() + 9., width, 30.), icon, if width > 34. { label } else { "" }, tip, style) {
+                if let Some(a) = action {
+                    actions.push(a);
+                } else {
+                    open = true;
                 }
-                if ui.button("Ver").on_hover_text("F3").clicked() {
-                    actions.push(Action::View);
-                }
-                if ui.add_enabled(!is_dir, egui::Button::new("Editar")).on_hover_text("F4").clicked() {
-                    actions.push(Action::Edit);
-                }
-                if ui.button("Renomear").on_hover_text("Shift+F6").clicked() {
-                    actions.push(Action::RenameHere);
-                }
-                if ui.button("Copiar caminho").clicked() {
-                    actions.push(Action::CopyPath);
-                }
-                if ui.button("Permissões").clicked() {
-                    actions.push(Action::Chmod);
-                }
-                if ui.button("Excluir").on_hover_text("F8").clicked() {
-                    actions.push(Action::Delete);
-                }
-            });
-            let sub = match &cur {
-                Some(e) if e.is_parent => format!("Voltar para {}", fsutil::tilde(&e.path)),
-                Some(e) => {
-                    let kind = if e.is_link {
-                        "Link".to_string()
-                    } else if e.is_dir {
-                        "Pasta".to_string()
-                    } else if e.ext().is_empty() {
-                        "Arquivo".to_string()
-                    } else {
-                        format!("Arquivo {}", e.ext().to_uppercase())
-                    };
-                    let size = if e.is_dir {
-                        e.dir_size.map(fsutil::human_size).unwrap_or_else(|| "tamanho não calculado".into())
-                    } else {
-                        format!("{} ({} bytes)", fsutil::human_size(e.size), fsutil::pretty_bytes(e.size))
-                    };
-                    format!(
-                        "{kind}  ·  {size}  ·  modificado em {}  ·  {}",
-                        fsutil::format_time_full(e.modified),
-                        fsutil::perm_string(e)
-                    )
-                }
-                None => String::new(),
-            };
-            ui.label(RichText::new(sub).size(13.0).color(t.muted_fg));
-        });
-        ui.add_space(10.0);
-
-        // abas + navegação
-        ui.horizontal_wrapped(|ui| {
-            let on_files = matches!(self.screen, Screen::Panels);
-            if tab(ui, "Arquivos", on_files).clicked() {
-                self.screen = Screen::Panels;
             }
-            if tab(ui, "Saída de comandos", !on_files).clicked() {
-                actions.push(Action::ShowOutput);
-            }
-            let info_on = self.panels[1 - self.active].mode == ListMode::Info;
-            if tab(ui, "Informações", info_on).on_hover_text("Mostra detalhes do item no outro painel").clicked() {
-                let side = 1 - self.active;
-                let mode = if info_on { ListMode::Full } else { ListMode::Info };
-                actions.push(Action::SetMode(side, mode));
-            }
-            let qv_on = self.panels[1 - self.active].mode == ListMode::QuickView;
-            if tab(ui, "Visualização rápida", qv_on).clicked() {
-                let side = 1 - self.active;
-                let mode = if qv_on { ListMode::Full } else { ListMode::QuickView };
-                actions.push(Action::SetMode(side, mode));
-            }
-            ui.add_space(14.0);
-            let a = self.active;
-            let can_back = self.panels[a].hist_pos > 0;
-            let can_fwd = self.panels[a].hist_pos + 1 < self.panels[a].history.len();
-            if ui.add_enabled(can_back, egui::Button::new("◀ Voltar")).clicked() {
-                self.panels[a].history_back();
-            }
-            if ui.add_enabled(can_fwd, egui::Button::new("Avançar ▶")).clicked() {
-                self.panels[a].history_forward();
-            }
-            if ui.button("Acima").on_hover_text("Pasta de cima (Backspace)").clicked() {
-                self.panels[a].go_parent();
-            }
-            if ui.button("Atualizar").on_hover_text("Ctrl+R").clicked() {
-                actions.push(Action::Reload);
-            }
-            let mut hidden = self.cfg.show_hidden;
-            if ui.checkbox(&mut hidden, "Ocultos").changed() {
-                actions.push(Action::ToggleHidden);
-            }
-        });
-        ui.add_space(8.0);
-
-        // cartões dos painéis + linha de comando
-        let avail = ui.available_rect_before_wrap();
-        let cmd_h = 40.0;
-        let cards = Rect::from_min_max(avail.min, pos2(avail.right(), avail.bottom() - cmd_h - 10.0));
-        let cmd = Rect::from_min_max(pos2(avail.left(), avail.bottom() - cmd_h), avail.max);
-        match self.screen {
-            Screen::Output => {
-                let p = ui.painter().clone();
-                p.rect_filled(cards, 6.0, t.panel_bg);
-                p.rect_stroke(cards, 6.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-                self.draw_output(ui, mt, cards.shrink(8.0));
-            }
-            _ => {
-                let gap = 12.0;
-                let mid = cards.center().x;
-                let left = Rect::from_min_max(cards.min, pos2(mid - gap / 2.0, cards.bottom()));
-                let right = Rect::from_min_max(pos2(mid + gap / 2.0, cards.top()), cards.max);
-                self.draw_panel_modern(ui, mt, left, 0);
-                self.draw_panel_modern(ui, mt, right, 1);
-            }
+            right -= 3.;
         }
-        self.draw_cmd_modern(ui, cmd);
-        ui.allocate_rect(avail, Sense::hover());
+        let p = ui.painter();
+        file_icon(p, r.left_center() + vec2(14., 0.), e, t.accent);
+        let title = if e.is_parent { "Pasta acima" } else { &e.name };
+        let details = if e.is_parent {
+            fsutil::tilde(&e.path)
+        } else {
+            let size = if e.is_dir { e.dir_size.map(finder_size).unwrap_or_else(|| "Pasta".into()) } else { finder_size(e.size) };
+            format!("{size}   ·   {}   ·   {}", fsutil::format_time_full(e.modified), fsutil::perm_string(e))
+        };
+        for (text, dy, size, fg) in [(title, -9., 14., t.panel_fg), (details.as_str(), 9., 12., t.muted_fg)] {
+            let font = FontId::proportional(size);
+            p.text(r.left_center() + vec2(33., dy), Align2::LEFT_CENTER, fit(p, text, &font, right - r.left() - 42.), font, fg);
+        }
+        if open {
+            self.enter_current();
+        }
+    }
+
+    fn modern_keys(&self, ui: &mut egui::Ui, r: Rect) -> Option<usize> {
+        let t = self.theme;
+        let p = ui.painter();
+        p.rect_filled(r, 0, WHITE);
+        p.hline(r.x_range(), r.top(), Stroke::new(1., t.border));
+        let w = (r.width() - 16.) / 10.;
+        let mut clicked = None;
+        for (i, mut label) in self.fkey_labels().into_iter().enumerate() {
+            if label.is_empty() {
+                continue;
+            }
+            if i == 6 {
+                label = if w > 106. { "Nova pasta" } else { "Pasta" };
+            }
+            let n = i + 1;
+            let key = format!("F{n}");
+            let cell = area(r.left() + 8. + i as f32 * w, r.top() + 5., w - 1., 34.);
+            let resp = ui.interact(cell, Id::new(("modern_key", n)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                p.rect_filled(cell, 6, BLUE_TINT);
+            }
+            if resp.clicked() {
+                clicked = Some(n);
+            }
+            let fg = if i == 7 { t.error_bg } else { t.accent };
+            let compact = w < 90.;
+            let font = FontId::proportional(if compact { 11.5 } else { 13.5 });
+            let gap = if compact { 3. } else { 7. };
+            let label_w = p.layout_no_wrap(label.to_owned(), font.clone(), INK).size().x;
+            let cap = if compact { 23. } else { 28. };
+            let start = cell.center().x - (label_w + cap + gap) * 0.5;
+            let badge = area(start, cell.center().y - 10., cap, 20.);
+            p.rect_filled(badge, 4, if i == 7 { rgb(255, 235, 235) } else { rgb(237, 243, 254) });
+            p.text(badge.center(), Align2::CENTER_CENTER, key, FontId::monospace(11.5), fg);
+            p.text(badge.right_center() + vec2(gap, 0.), Align2::LEFT_CENTER, label, font, if i == 7 { fg } else { INK });
+        }
+        clicked
     }
 
     fn draw_cmd_modern(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let t = self.theme;
-        let p = ui.painter().clone();
-        p.rect_filled(rect, 6.0, t.panel_bg);
-        let focused_box = self.modal.is_none() && ui.memory(|m| m.focused()).is_none();
-        p.rect_stroke(rect, 6.0, Stroke::new(if focused_box { 1.5 } else { 1.0 }, if focused_box { NAVY } else { t.border }), egui::StrokeKind::Inside);
-        let font = FontId::proportional(14.0);
-        let mono = FontId::monospace(13.5);
-        let x0 = rect.left() + 12.0;
-        let label = p.text(pos2(x0, rect.center().y), Align2::LEFT_CENTER, "Comando", FontId::proportional(13.0), NAVY);
-        let prompt = format!("{}", self.prompt());
-        let pr = p.text(pos2(label.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, prompt, mono.clone(), t.muted_fg);
-        let room = rect.right() - pr.right() - 20.0;
-        let text = if self.cmdline.is_empty() { String::new() } else { fit(&p, &self.cmdline, &mono, room) };
-        let tr = p.text(pos2(pr.right() + 4.0, rect.center().y), Align2::LEFT_CENTER, &text, mono, t.panel_fg);
-        let blink = (ui.ctx().input(|i| i.time) * 2.0) as i64 % 2 == 0 || self.screenshot.is_some();
-        if blink && focused_box {
-            let x = if text.is_empty() { pr.right() + 4.0 } else { tr.right() + 1.0 };
-            p.line_segment([pos2(x, rect.center().y - 8.0), pos2(x, rect.center().y + 8.0)], Stroke::new(1.5, NAVY));
+        let p = ui.painter().with_clip_rect(rect);
+        let focused = self.modal.is_none() && self.menu.is_none() && !ui.memory(|m| m.has_focus(Id::new(SEARCH_ID)));
+        p.rect_filled(rect, 7, t.cmd_bg);
+        p.rect_stroke(rect, 7, Stroke::new(1., if focused && !self.cmdline.is_empty() { t.accent } else { t.border }), StrokeKind::Inside);
+        Icon::Terminal.draw(&p, rect.left_center() + vec2(20., 0.), t.accent);
+        let mono = FontId::monospace(13.);
+        let prompt = tail(&p, &self.prompt(), &mono, rect.width() * 0.4);
+        let pr = p.text(rect.left_center() + vec2(39., 0.), Align2::LEFT_CENTER, prompt, mono.clone(), INK);
+        let text = tail(&p, &self.cmdline, &mono, rect.right() - pr.right() - 20.);
+        let tr = p.text(pr.right_center() + vec2(4., 0.), Align2::LEFT_CENTER, text, mono, t.cmd_fg);
+        let now = ui.input(|i| i.time);
+        if focused && ((now * 2.) as i64 % 2 == 0 || self.screenshot.is_some()) {
+            p.vline(tr.right() + 1., rect.center().y - 8. ..=rect.center().y + 8., Stroke::new(1.5, t.accent));
         }
         if self.cmdline.is_empty() {
-            let hint = if self.cfg.show_hints {
-                crate::ui::HINTS[self.hint_index].trim_start_matches("Dica: ").to_string()
+            let hint = if self.cmd_job.is_some() {
+                "Executando comando…"
+            } else if self.dirsize.is_some() {
+                "Calculando tamanhos…"
+            } else if self.cfg.show_hints {
+                crate::ui::HINTS[self.hint_index].trim_start_matches("Dica: ")
             } else {
-                "Digite um comando e tecle Enter".to_string()
+                "Digite um comando e pressione Enter"
             };
-            let now = ui.ctx().input(|i| i.time);
-            if self.screenshot.is_none() && now - self.hint_time > 20.0 {
+            if self.screenshot.is_none() && now - self.hint_time > 20. {
                 self.hint_time = now;
                 self.hint_index = (self.hint_index + 1) % crate::ui::HINTS.len();
             }
-            let room = rect.right() - pr.right() - 30.0;
-            let h = fit(&p, &hint, &font, room);
-            p.text(pos2(pr.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, h, font, t.muted_fg);
+            let font = FontId::proportional(13.);
+            p.text(
+                pr.right_center() + vec2(15., 0.),
+                Align2::LEFT_CENTER,
+                fit(&p, hint, &font, rect.right() - pr.right() - 30.),
+                font,
+                t.muted_fg,
+            );
         }
         if self.screenshot.is_none() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
-        if ui.interact(rect, egui::Id::new("m_cmd"), Sense::click()).clicked() {
-            ui.memory_mut(|m| {
-                if let Some(id) = m.focused() {
-                    m.surrender_focus(id);
-                }
-            });
+        if ui.interact(rect, Id::new("m_cmd"), Sense::click()).clicked() {
+            ui.memory_mut(|m| m.surrender_focus(Id::new(SEARCH_ID)));
         }
     }
 
-    pub fn draw_panel_modern(&mut self, ui: &mut egui::Ui, mt: &Metrics, rect: Rect, idx: usize) {
+    fn draw_panel_modern(&mut self, ui: &mut egui::Ui, mt: &Metrics, rect: Rect, idx: usize, actions: &mut Vec<Action>) {
         let t = self.theme;
-        let p = ui.painter().clone();
         let active = idx == self.active;
-        p.rect_filled(rect, 6.0, t.panel_bg);
-        p.rect_stroke(
-            rect,
-            6.0,
-            if active { Stroke::new(2.0, NAVY) } else { Stroke::new(1.0, t.border) },
-            egui::StrokeKind::Inside,
-        );
-        let inner = rect.shrink2(vec2(14.0, 10.0));
-        let title_font = FontId::proportional(17.0);
-        let small = FontId::proportional(12.0);
-        let row_font = FontId::proportional(14.0);
-        let row_h = 24.0;
-
-        // título: nome da pasta + caminho
-        let path = self.panels[idx].path.clone();
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string_lossy().to_string());
-        let count = self.panels[idx].entries.iter().filter(|e| !e.is_parent).count();
-        let side = if idx == 0 { "Esquerdo" } else { "Direito" };
-        let right_txt = format!("{side} · {count} itens");
-        let rt = p.text(pos2(inner.right(), inner.top() + 10.0), Align2::RIGHT_CENTER, &right_txt, small.clone(), t.muted_fg);
-        let tname = fit(&p, &name, &title_font, rt.left() - inner.left() - 12.0);
-        p.text(pos2(inner.left(), inner.top() + 10.0), Align2::LEFT_CENTER, tname, title_font, NAVY);
-        let tpath = fit(&p, &fsutil::tilde(&path), &small, inner.width());
-        p.text(pos2(inner.left(), inner.top() + 30.0), Align2::LEFT_CENTER, tpath, small.clone(), t.muted_fg);
-        let sep_y = inner.top() + 44.0;
-        p.line_segment([pos2(inner.left(), sep_y), pos2(inner.right(), sep_y)], Stroke::new(1.0, t.border));
-
-        let footer_h = 30.0;
-        let body = Rect::from_min_max(pos2(inner.left(), sep_y + 6.0), pos2(inner.right(), inner.bottom() - footer_h));
-        let mode = self.panels[idx].mode;
-        if matches!(mode, ListMode::Info | ListMode::QuickView) {
-            self.geom[idx] = crate::app::PanelGeom { rect, ..Default::default() };
-            if mode == ListMode::Info {
-                self.draw_info(ui, mt, body, idx);
-            } else {
-                self.draw_quickview(ui, mt, body, idx);
+        let p = ui.painter().with_clip_rect(rect);
+        let panel = &self.panels[idx];
+        let mode = panel.mode;
+        let preview = matches!(mode, ListMode::Info | ListMode::QuickView);
+        let title_h = if rect.height() < 340. { 48. } else { 60. };
+        let title = area(rect.left(), rect.top(), rect.width(), title_h);
+        let border = if active { t.accent } else { t.border };
+        p.rect_filled(rect, 9, WHITE);
+        p.rect_filled(title, egui::CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 }, if active { rgb(241, 246, 255) } else { WHITE });
+        divider(&p, title, t.border);
+        p.rect_stroke(rect, 9, Stroke::new(if active { 1.5 } else { 1. }, border), StrokeKind::Inside);
+        let body = rect.shrink(9.).with_min_y(title.bottom() + 1.);
+        let path = if panel.is_remote() { panel.display_path() } else { fsutil::tilde(&panel.path) };
+        let name = if preview {
+            mode.label().into()
+        } else {
+            panel.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone())
+        };
+        let icon = match mode {
+            ListMode::Info => Icon::Info,
+            ListMode::QuickView => Icon::Eye,
+            _ if panel.is_remote() => Icon::Server,
+            _ => Icon::Folder,
+        };
+        let tint = if active { t.accent } else { INK };
+        let at = title.left_center() + vec2(28., 0.);
+        p.rect_filled(Rect::from_center_size(at, vec2(32., 32.)), 8, if active { BLUE_TINT } else { t.app_bg });
+        icon.draw(&p, at, tint);
+        let mut end = title.right() - 12.;
+        if !preview {
+            end -= 30.;
+            if tool(
+                ui,
+                area(end, title.center().y - 15., 30., 30.),
+                Icon::Filter,
+                "",
+                "Filtrar por padrão",
+                if panel.filter.is_empty() { Style::Plain } else { Style::Selected },
+            ) {
+                self.active = idx;
+                actions.push(Action::Filter(idx));
             }
-            let resp = ui.interact(rect, egui::Id::new(("mpanel", idx)), Sense::click());
-            if resp.clicked() && self.modal.is_none() {
-                self.active = 1 - idx;
+        }
+        if active && title.width() > 340. {
+            let badge = area(end - 68., title.center().y - 11., 62., 22.);
+            p.rect_filled(badge, 11, BLUE_TINT);
+            p.circle_filled(badge.left_center() + vec2(12., 0.), 3., t.accent);
+            p.text(badge.center() + vec2(5., 0.), Align2::CENTER_CENTER, "Ativo", FontId::proportional(12.), t.accent);
+            end = badge.left();
+        }
+        let sub = if preview { self.panels[1 - idx].current().map(|e| e.name.clone()).unwrap_or_default() } else { path };
+        for (text, y, font, fg) in [(&name, -9., 17., tint), (&sub, 10., 12., t.muted_fg)] {
+            let f = FontId::proportional(font);
+            let width = end - title.left() - 62.;
+            let shown = if y > 0. && !panel.is_remote() { tail(&p, text, &f, width) } else { fit(&p, text, &f, width) };
+            p.text(title.left_center() + vec2(55., y), Align2::LEFT_CENTER, shown, f, fg);
+        }
+        let title_resp = ui.interact(title.with_max_x(end), Id::new(("mpath", idx)), Sense::click()).on_hover_text(&sub);
+        if title_resp.clicked() && !preview && self.modal.is_none() && self.menu.is_none() {
+            self.active = idx;
+        }
+        if preview {
+            self.geom[idx] = crate::app::PanelGeom { rect, ..Default::default() };
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            child.set_clip_rect(body);
+            if mode == ListMode::Info {
+                self.draw_info(&mut child, mt, body, idx);
+            } else {
+                self.draw_quickview(&mut child, mt, body, idx);
             }
             return;
         }
-
-        // colunas
-        let header = Rect::from_min_size(body.min, vec2(body.width(), 22.0));
-        let list = Rect::from_min_max(pos2(body.left(), header.bottom() + 2.0), body.max);
-        let rows = ((list.height() / row_h).floor() as usize).max(1);
         let brief = mode == ListMode::Brief;
-        let long = mode == ListMode::Long;
         let cols = if brief { 2 } else { 1 };
+        let row_font = FontId::proportional(self.cfg.font_size.clamp(10., 24.));
+        let row_h = (row_font.size + 10.).max(24.);
+        let header = area(body.left(), body.top(), body.width(), 28.);
+        let footer = area(body.left(), rect.bottom() - 35., body.width(), 34.);
+        let list = Rect::from_min_max(header.left_bottom() + vec2(0., 3.), footer.right_top() - vec2(0., 2.));
+        let rows = ((list.height() / row_h).floor() as usize).max(1);
         self.page_rows[idx] = rows;
-        let date_w = 128.0;
-        let size_w = 80.0;
-        let perm_w = if long { 96.0 } else { 0.0 };
-        let x_date = body.right() - date_w;
-        let x_size_r = x_date - 14.0;
-        let x_perm = x_size_r - size_w - 10.0 - perm_w;
-        let name_right = if brief { body.center().x - 8.0 } else if long { x_perm - 8.0 } else { x_size_r - size_w - 8.0 };
-        let hdr_font = FontId::proportional(12.5);
-        let panel = &self.panels[idx];
-        let mut header_cols: Vec<(String, Rect, Option<SortBy>)> = vec![];
-        let arrow = |s: SortBy| if panel.sort == s { if panel.reverse { " ↓" } else { " ↑" } } else { "" };
-        header_cols.push((format!("Nome{}", arrow(SortBy::Name)), Rect::from_min_max(header.min, pos2(name_right, header.bottom())), Some(SortBy::Name)));
-        if !brief {
-            if long {
-                header_cols.push(("Permissões".into(), Rect::from_min_max(pos2(x_perm, header.top()), pos2(x_perm + perm_w, header.bottom())), None));
+        let columns = Columns::new(header, mode);
+        let mut header_cols = vec![(SortBy::Name, columns.name, "Nome")];
+        if let Some(r) = columns.size {
+            header_cols.push((SortBy::Size, r, "Tamanho"));
+        }
+        if let Some(r) = columns.date {
+            header_cols.push((SortBy::Modified, r, "Modificado"));
+        }
+        let small = FontId::proportional(12.5);
+        let hover_pos = ui.ctx().pointer_hover_pos();
+        let free = self.modal.is_none() && self.menu.is_none() && !self.job_blocks();
+        for &(sort, r, label) in &header_cols {
+            let sorted = panel.sort == sort;
+            let fg = if sorted { t.accent } else { t.header_fg };
+            if free && hover_pos.is_some_and(|pt| r.contains(pt)) {
+                p.rect_filled(r, 4, BLUE_TINT);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            header_cols.push((format!("Tamanho{}", arrow(SortBy::Size)), Rect::from_min_max(pos2(x_size_r - size_w, header.top()), pos2(x_size_r, header.bottom())), Some(SortBy::Size)));
-            header_cols.push((format!("Modificado{}", arrow(SortBy::Modified)), Rect::from_min_max(pos2(x_date, header.top()), header.max), Some(SortBy::Modified)));
+            let at = match sort {
+                SortBy::Name => r.left_center() + vec2(46., 0.),
+                SortBy::Size => r.right_center() - vec2(if sorted { 15. } else { 0. }, 0.),
+                _ => r.left_center(),
+            };
+            let align = if sort == SortBy::Size { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
+            let text = p.text(at, align, label, small.clone(), fg);
+            if sorted {
+                let center = text.right_center() + vec2(9., 0.);
+                let dy = if panel.reverse { -2. } else { 2. };
+                p.add(egui::Shape::line(vec![center + vec2(-4., dy), center - vec2(0., dy), center + vec2(4., dy)], Stroke::new(1.5, fg)));
+            }
         }
-        for (label, r, _) in &header_cols {
-            let align = if label.starts_with("Tamanho") { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
-            let x = if align == Align2::RIGHT_CENTER { r.right() } else { r.left() + if label.starts_with("Nome") { 24.0 } else { 0.0 } };
-            p.text(pos2(x, r.center().y), align, label, hdr_font.clone(), t.header_fg);
+        if let Some(r) = columns.perm {
+            p.text(r.left_center(), Align2::LEFT_CENTER, "Permissões", small.clone(), t.header_fg);
         }
-        p.line_segment([pos2(body.left(), header.bottom() + 1.0), pos2(body.right(), header.bottom() + 1.0)], Stroke::new(1.0, Color32::from_gray(232)));
-
+        divider(&p, header, t.border);
         let visible = rows * cols;
         self.panels[idx].ensure_visible(visible);
+        self.geom[idx] = crate::app::PanelGeom { rect, list, row_h, rows, cols };
         let panel = &self.panels[idx];
         let n = panel.entries.len();
-        let hover_pos = ui.ctx().pointer_hover_pos();
-        let col_w = if brief { body.width() / 2.0 } else { body.width() };
-        self.geom[idx] = crate::app::PanelGeom { rect, list, row_h, rows, cols };
-        for slot in 0..visible {
-            let i = panel.top + slot;
-            if i >= n {
-                break;
-            }
+        for i in panel.top..(panel.top + visible).min(n) {
             let e = &panel.entries[i];
-            let (c, r) = (slot / rows, slot % rows);
-            let row = Rect::from_min_size(pos2(list.left() + c as f32 * col_w, list.top() + r as f32 * row_h), vec2(col_w - if brief { 6.0 } else { 0.0 }, row_h));
-            let is_cursor = i == panel.cursor;
+            let row = self.row_rect(idx, i).unwrap().shrink2(vec2(if brief { 1. } else { 0. }, 0.));
             let marked = panel.marked.contains(&e.name);
-            let kind = fsutil::file_kind(e);
-            let mut fg = match kind {
-                FileKind::Dir => t.dir_fg,
-                FileKind::Link => t.link_fg,
-                FileKind::Exec => t.exec_fg,
-                FileKind::Archive => t.archive_fg,
-                FileKind::Media => t.media_fg,
-                FileKind::Temp => t.temp_fg,
-                _ => t.panel_fg,
+            let cursor = i == panel.cursor;
+            let hovered = free && hover_pos.is_some_and(|pt| row.contains(pt));
+            let dark = active && cursor;
+            let (bg, fg, secondary) = if dark {
+                (t.cursor_bg, WHITE, rgb(230, 240, 255))
+            } else if marked {
+                (t.marked_bg, t.marked_fg, t.marked_fg)
+            } else {
+                (
+                    if cursor {
+                        t.cursor_inactive_bg
+                    } else if hovered {
+                        t.app_bg
+                    } else {
+                        WHITE
+                    },
+                    t.panel_fg,
+                    t.muted_fg,
+                )
             };
-            let mut sub_fg = t.muted_fg;
-            let on_dark = is_cursor && active;
+            p.rect_filled(row, 5, bg);
+            let check = Rect::from_center_size(row.left_center() + vec2(10., 0.), vec2(14., 14.));
             if marked {
-                p.rect_filled(row, 4.0, t.marked_bg);
-                fg = t.marked_fg;
+                p.rect_filled(check, 4, rgb(255, 190, 62));
+                Icon::Check.draw(&p, check.center(), rgb(87, 51, 0));
+            } else if !e.is_parent && (hovered || !panel.marked.is_empty()) {
+                p.rect_stroke(check, 4, Stroke::new(1., if dark { WHITE } else { rgb(161, 176, 197) }), StrokeKind::Inside);
             }
-            if on_dark {
-                p.rect_filled(row, 4.0, t.cursor_bg);
-                fg = if marked { Color32::from_rgb(255, 214, 120) } else { t.cursor_fg };
-                sub_fg = Color32::from_rgb(214, 222, 236);
-            } else if is_cursor {
-                p.rect_filled(row, 4.0, t.cursor_inactive_bg);
-            } else if hover_pos.map(|h| row.contains(h)).unwrap_or(false) && self.modal.is_none() {
-                p.rect_filled(row, 4.0, Color32::from_rgb(243, 245, 249));
+            file_icon(&p, row.left_center() + vec2(31., 0.), e, if dark { WHITE } else { t.muted_fg });
+            let label = if e.is_parent {
+                "Pasta acima".into()
+            } else if let Some(link) = &e.link_target {
+                format!("{} -> {link}", e.name)
+            } else {
+                e.name.clone()
+            };
+            let end = if brief { row.right() } else { columns.name.right() };
+            let shown = fit(&p, &label, &row_font, end - row.left() - 50.);
+            if hovered && shown != label {
+                ui.interact(row, Id::new(("modern_full_name", idx, i)), Sense::hover()).on_hover_text(label);
             }
-            paint_icon(&p, pos2(row.left() + 4.0, row.top() + 5.0), if e.is_parent { FileKind::Dir } else { kind }, e.is_parent, on_dark);
-            let label = if e.is_parent { "..".to_string() } else if let Some(lt) = &e.link_target { format!("{}  → {}", e.name, lt) } else { e.name.clone() };
-            let max_w = (if brief { row.right() } else { name_right }) - row.left() - 30.0;
-            let shown = fit(&p, &label, &row_font, max_w);
-            let name_font = if e.is_dir { FontId::proportional(14.0) } else { row_font.clone() };
-            p.text(pos2(row.left() + 26.0, row.center().y), Align2::LEFT_CENTER, shown, name_font, fg);
-            if marked {
-                p.text(pos2(row.left() + 1.0, row.center().y), Align2::LEFT_CENTER, "✔", FontId::proportional(10.0), fg);
+            p.text(row.left_center() + vec2(46., 0.), Align2::LEFT_CENTER, shown, row_font.clone(), fg);
+            if let Some(r) = columns.size {
+                let size = if e.is_dir { e.dir_size.map(finder_size).unwrap_or_default() } else { finder_size(e.size) };
+                p.text(pos2(r.right(), row.center().y), Align2::RIGHT_CENTER, size, FontId::proportional(13.), secondary);
             }
-            if !brief {
-                let size_s = if e.is_parent {
-                    String::new()
-                } else if let Some(ds) = e.dir_size {
-                    fsutil::human_size(ds)
-                } else if e.is_dir {
-                    "pasta".to_string()
-                } else {
-                    fsutil::human_size(e.size)
-                };
-                p.text(pos2(x_size_r, row.center().y), Align2::RIGHT_CENTER, size_s, row_font.clone(), if e.is_dir && e.dir_size.is_none() { sub_fg } else { fg });
-                p.text(pos2(x_date, row.center().y), Align2::LEFT_CENTER, fsutil::format_time(e.modified), FontId::proportional(13.0), sub_fg);
-                if long {
-                    p.text(pos2(x_perm, row.center().y), Align2::LEFT_CENTER, fsutil::perm_string(e), FontId::monospace(12.0), sub_fg);
-                }
+            if let Some(r) = columns.date.filter(|_| !e.is_parent) {
+                p.text(
+                    pos2(r.left(), row.center().y),
+                    Align2::LEFT_CENTER,
+                    fsutil::format_time(e.modified),
+                    FontId::proportional(13.),
+                    secondary,
+                );
+            }
+            if let Some(r) = columns.perm.filter(|_| !e.is_parent) {
+                p.text(pos2(r.left(), row.center().y), Align2::LEFT_CENTER, fsutil::perm_string(e), FontId::monospace(12.), secondary);
             }
         }
         if let Some(err) = &panel.error {
-            p.text(list.center(), Align2::CENTER_CENTER, format!("Erro: {err}"), row_font.clone(), t.error_bg);
+            p.text(list.center(), Align2::CENTER_CENTER, fit(&p, err, &small, list.width()), small.clone(), t.error_bg);
         } else if n == 0 {
-            p.text(list.center(), Align2::CENTER_CENTER, "(pasta vazia)", row_font.clone(), t.muted_fg);
+            p.text(list.center(), Align2::CENTER_CENTER, "Pasta vazia", small.clone(), t.muted_fg);
         }
-
-        // rodapé: busca rápida / seleção / espaço em disco
-        let fy = inner.bottom() - footer_h / 2.0 + 2.0;
-        p.line_segment([pos2(inner.left(), inner.bottom() - footer_h + 2.0), pos2(inner.right(), inner.bottom() - footer_h + 2.0)], Stroke::new(1.0, Color32::from_gray(232)));
-        let left_txt = if let Some(q) = &panel.quick_search {
-            format!("Busca rápida: {q}▏")
-        } else if let Some((bytes, cnt)) = panel.marked_summary() {
-            format!("{cnt} selecionados · {}", fsutil::human_size(bytes))
+        if n > visible {
+            let h = (list.height() * visible as f32 / n as f32).max(22.);
+            let y = list.top() + (list.height() - h) * panel.top as f32 / (n - visible) as f32;
+            p.rect_filled(area(list.right() + 2., y, 4., h), 2, rgb(176, 193, 216));
+        }
+        p.hline(footer.x_range(), footer.top(), Stroke::new(1., t.border));
+        let count = n - usize::from(panel.entries.first().is_some_and(|e| e.is_parent));
+        let (summary, color) = if let Some(q) = &panel.quick_search {
+            (format!("Busca rápida: {q}"), t.accent)
+        } else if !panel.marked.is_empty() {
+            // Uma pasta sem tamanho calculado não deve entrar no total com o tamanho da entrada.
+            let cnt = panel.marked.len();
+            let noun = if cnt == 1 { "marcado" } else { "marcados" };
+            let total = panel
+                .entries
+                .iter()
+                .filter(|e| panel.marked.contains(&e.name))
+                .map(|e| if e.is_dir { e.dir_size } else { Some(e.size) })
+                .sum::<Option<u64>>();
+            let size = total.map(finder_size).unwrap_or_else(|| "tamanho não calculado".into());
+            (format!("{cnt} {noun}  ·  {size}"), t.marked_fg)
         } else if !panel.filter.is_empty() {
-            format!("Filtro: {}", panel.filter)
+            (format!("Filtro: {}", panel.filter), t.accent)
         } else {
-            String::new()
+            let noun = if count == 1 { "item" } else { "itens" };
+            (format!("{count} {noun}"), t.muted_fg)
         };
-        let left_col = if panel.quick_search.is_some() { NAVY } else { t.marked_fg };
-        p.text(pos2(inner.left(), fy), Align2::LEFT_CENTER, left_txt, small.clone(), left_col);
-        if let Some((free, total)) = panel.space {
-            let used = if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 };
-            let bar = Rect::from_min_size(pos2(inner.right() - 120.0, fy - 4.0), vec2(120.0, 8.0));
-            p.rect_filled(bar, 4.0, Color32::from_gray(228));
-            let fill = Rect::from_min_size(bar.min, vec2(bar.width() * used, bar.height()));
-            let col = if used > 0.9 { Color32::from_rgb(200, 90, 40) } else { Color32::from_rgb(60, 130, 80) };
-            p.rect_filled(fill, 4.0, col);
-            p.text(pos2(bar.left() - 8.0, fy), Align2::RIGHT_CENTER, format!("{} livres", fsutil::human_size(free)), small.clone(), t.muted_fg);
+        let mut end = footer.right() - 4.;
+        if let Some((free, total)) = panel.space.filter(|_| footer.width() > 360. || color == t.muted_fg) {
+            if footer.width() > 390. && total > 0 {
+                let used = (1. - free as f32 / total as f32).clamp(0., 1.);
+                let track = area(end - 64., footer.center().y - 2.5, 64., 5.);
+                p.rect_filled(track, 3, t.border);
+                p.rect_filled(track.with_max_x(track.left() + 64. * used), 3, if used > 0.9 { t.error_bg } else { rgb(39, 150, 141) });
+                end -= 74.;
+            }
+            end = p
+                .text(
+                    pos2(end, footer.center().y),
+                    Align2::RIGHT_CENTER,
+                    format!("{} livres", finder_size(free)),
+                    small.clone(),
+                    t.muted_fg,
+                )
+                .left()
+                - 10.;
         }
+        p.text(footer.left_center() + vec2(5., 0.), Align2::LEFT_CENTER, fit(&p, &summary, &small, end - footer.left() - 5.), small, color);
 
-        // mouse
-        let resp = ui.interact(rect, egui::Id::new(("mpanel", idx)), Sense::click_and_drag());
-        if !self.modal.is_none() || self.menu.is_some() {
+        let resp = ui.interact(rect.with_min_y(header.top()), Id::new(("mpanel", idx)), Sense::click_and_drag());
+        if !free {
             return;
         }
         if resp.hovered() {
@@ -674,59 +770,93 @@ impl App {
                 }
             }
         }
-        if resp.clicked() {
-            if let Some(pp) = resp.interact_pointer_pos() {
-                if header.contains(pp) {
-                    self.active = idx;
-                    for (_, r, sort) in &header_cols {
-                        if r.contains(pp) {
-                            if let Some(s) = sort {
-                                let panel = &mut self.panels[idx];
-                                if panel.sort == *s {
-                                    panel.reverse = !panel.reverse;
-                                } else {
-                                    panel.sort = *s;
-                                    panel.reverse = false;
-                                }
-                                panel.resort();
-                            }
-                        }
-                    }
-                    return;
+        if resp.clicked()
+            && let Some(pt) = resp.interact_pointer_pos()
+            && header.contains(pt)
+        {
+            self.active = idx;
+            for (sort, r, _) in header_cols {
+                if r.contains(pt) {
+                    let panel = &mut self.panels[idx];
+                    panel.reverse = panel.sort == sort && !panel.reverse;
+                    panel.sort = sort;
+                    panel.resort();
+                    break;
                 }
             }
+            return;
         }
-        let ctx = ui.ctx().clone();
-        self.panel_pointer(&ctx, &resp, idx);
+        self.panel_pointer(ui.ctx(), &resp, idx);
     }
 }
 
-fn tab(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
-    let b = if on {
-        egui::Button::new(RichText::new(label).color(WHITE)).fill(NAVY).stroke(Stroke::new(1.0, NAVY))
-    } else {
-        egui::Button::new(RichText::new(label).color(Color32::from_rgb(34, 36, 40))).fill(WHITE).stroke(Stroke::new(1.0, Color32::from_rgb(204, 208, 214)))
-    };
-    ui.add(b.corner_radius(CornerRadius::same(4)))
+/// A lista longa prioriza permissões. Em janelas pequenas, preserva o espaço dos nomes.
+struct Columns {
+    name: Rect,
+    size: Option<Rect>,
+    date: Option<Rect>,
+    perm: Option<Rect>,
 }
 
-fn side_item(ui: &mut egui::Ui, t: &crate::theme::Theme, name: &str, sub: &str, selected: bool) -> egui::Response {
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
+impl Columns {
+    fn new(header: Rect, mode: ListMode) -> Self {
+        let mut end = header.right() - 5.;
+        let mut take = |w: f32| {
+            let r = area(end - w, header.top(), w, header.height());
+            end -= w + 14.;
+            r
+        };
+        let brief = mode == ListMode::Brief;
+        let long = mode == ListMode::Long;
+        let date = (!brief && header.width() >= if long { 468. } else { 370. }).then(|| take(101.));
+        let size = (!brief && header.width() >= if long { 330. } else { 230. }).then(|| take(78.));
+        let perm = long.then(|| take(84.));
+        let name = header.with_max_x(if brief { header.center().x } else { end });
+        Self { name, size, date, perm }
+    }
+}
+
+fn place(path: &Path, home: Option<&Path>) -> (Icon, String) {
+    if Some(path) == home {
+        return (Icon::Home, "Início".into());
+    }
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    if path.parent() == home {
+        match name.as_ref() {
+            "Desktop" => return (Icon::Desktop, "Área de trabalho".into()),
+            "Documents" => return (Icon::File, "Documentos".into()),
+            "Downloads" => return (Icon::Download, "Downloads".into()),
+            _ => {}
+        }
+    }
+    #[cfg(target_os = "macos")]
+    match path.to_str() {
+        Some("/Applications") => return (Icon::Grid, "Aplicativos".into()),
+        Some("/Volumes") => return (Icon::Drive, "Volumes".into()),
+        _ => {}
+    }
+    if path.parent().is_none() {
+        return (Icon::Drive, if path == Path::new("/") { "Raiz".into() } else { name.into_owned() });
+    }
+    (Icon::Folder, name.into_owned())
+}
+
+fn side_item(ui: &mut egui::Ui, t: &crate::theme::Theme, icon: Icon, name: &str, sub: &str, selected: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::click());
     let p = ui.painter();
-    if selected {
-        p.rect_filled(rect, 4.0, Color32::from_rgb(228, 234, 244));
-        p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 1.0, NAVY);
-    } else if resp.hovered() {
-        p.rect_filled(rect, 4.0, Color32::from_rgb(244, 246, 249));
+    if selected || resp.hovered() {
+        p.rect_filled(r, 6, if selected { BLUE_TINT } else { t.cursor_inactive_bg });
     }
-    let nf = FontId::proportional(15.0);
-    let sf = FontId::proportional(11.5);
-    let n = fit(p, name, &nf, w - 20.0);
-    let s = fit(p, sub, &sf, w - 20.0);
-    p.text(pos2(rect.left() + 10.0, rect.top() + 14.0), Align2::LEFT_CENTER, n, nf, if selected { NAVY } else { t.panel_fg });
-    p.text(pos2(rect.left() + 10.0, rect.top() + 32.0), Align2::LEFT_CENTER, s, sf, t.muted_fg);
-    resp.on_hover_text(sub)
+    icon.draw(p, r.left_center() + vec2(18., 0.), if selected { t.accent } else { t.muted_fg });
+    let f = FontId::proportional(14.);
+    p.text(
+        r.left_center() + vec2(37., 0.),
+        Align2::LEFT_CENTER,
+        fit(p, name, &f, r.width() - 44.),
+        f,
+        if selected { t.accent } else { INK },
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(sub)
 }
 
 /// Discos e volumes montados.

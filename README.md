@@ -39,8 +39,8 @@ Como instalar:
 
 - **Dois painéis lado a lado** com navegação rápida por teclado e mouse, ordenação, filtros, visualização rápida e painel de informações.
 - **Três estilos visuais integrados**:
-  - **Nativo escuro** (padrão, formato clássico do Midnight Commander com visual gráfico moderno)
-  - **Moderno** (barra superior, barra lateral de locais e cartões)
+  - **Moderno** (padrão, com barra lateral de locais e dois painéis de arquivos)
+  - **Nativo escuro** (formato clássico do Midnight Commander com visual gráfico moderno)
   - **Clássico** (painéis azuis no estilo tradicional)
 - **Barra completa F1–F10**: Ajuda (`F1`), Menu do usuário (`F2`), Visualizar texto/hexadecimal (`F3`), Editor interno (`F4`), Copiar (`F5`), Renomear/Mover (`F6`), Nova pasta (`F7`), Excluir (`F8`), Menu superior (`F9`) e Sair (`F10`).
 - **Seleção avançada de arquivos e pastas**:

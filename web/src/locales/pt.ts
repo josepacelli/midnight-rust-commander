@@ -22,7 +22,7 @@ export default {
   features: {
     title: 'Recursos',
     items: [
-      { t: 'Três visuais', d: 'Nativo escuro (padrão), Moderno, com barra lateral, e Clássico, o azul de terminal.' },
+      { t: 'Três visuais', d: 'Moderno com barra lateral (padrão), Nativo escuro e Clássico em azul de terminal.' },
       { t: 'Barra F1–F10 completa', d: 'Ajuda, menu do usuário, visualizador texto e hexadecimal, editor, copiar, mover, nova pasta, excluir, menu e sair.' },
       { t: 'Seleção avançada', d: 'Insert, Espaço, Shift+clique, Cmd/Ctrl+clique, + e - por padrão, * para inverter. Funciona até com teclado externo no Mac.' },
       { t: 'ZIP e TAR.GZ', d: 'Compacte e extraia sem sair dos painéis.' },

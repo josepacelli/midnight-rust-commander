@@ -6,6 +6,8 @@ use crate::theme::ThemeKind;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+const UI_VERSION: u32 = 4;
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct UserMenuItem {
     pub key: String,
@@ -80,7 +82,7 @@ impl Default for Config {
             left: PanelConfig::default(),
             right: PanelConfig::default(),
             show_hidden: false,
-            theme: ThemeKind::Native,
+            theme: ThemeKind::Modern,
             font_size: 14.0,
             use_trash: true,
             confirm_delete: true,
@@ -96,7 +98,7 @@ impl Default for Config {
             cmd_history: vec![],
             user_menu: default_user_menu(),
             ssh_profiles: vec![],
-            ui_version: 3,
+            ui_version: UI_VERSION,
         }
     }
 }
@@ -148,15 +150,19 @@ impl Config {
             .or_else(|_| std::fs::read_to_string(&legacy))
             .ok()
             .and_then(|s| serde_json::from_str::<Config>(&s).ok())
-            .map(|mut c| {
-                // versões antigas abriam no visual de terminal; a nova padrão é a interface gráfica
-                if c.ui_version < 3 {
-                    c.theme = ThemeKind::Native;
-                    c.ui_version = 3;
-                }
-                c
-            })
+            .map(Self::migrate_ui)
             .unwrap_or_default()
+    }
+
+    fn migrate_ui(mut self) -> Self {
+        // Só troca o antigo padrão. Uma escolha salva na versão 4 ou posterior prevalece.
+        if self.ui_version < UI_VERSION {
+            if self.theme == ThemeKind::Native {
+                self.theme = ThemeKind::Modern;
+            }
+            self.ui_version = UI_VERSION;
+        }
+        self
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -164,5 +170,24 @@ impl Config {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let s = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(Self::path(), s).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moderno_por_padrao_e_migracao_unica() {
+        assert_eq!(Config::default().theme, ThemeKind::Modern);
+        let load = |json: &str| serde_json::from_str::<Config>(json).unwrap().migrate_ui();
+        assert_eq!(load("{}").theme, ThemeKind::Modern);
+        let mut cfg = load(r#"{"theme":"Native","ui_version":3,"font_size":17}"#);
+        assert_eq!(cfg.theme, ThemeKind::Modern);
+        assert_eq!(cfg.ui_version, UI_VERSION);
+        assert_eq!(cfg.font_size, 17.0);
+        cfg.theme = ThemeKind::Native;
+        assert_eq!(load(&serde_json::to_string(&cfg).unwrap()).theme, ThemeKind::Native);
+        assert_eq!(load(r#"{"theme":"Classic","ui_version":3}"#).theme, ThemeKind::Classic);
     }
 }

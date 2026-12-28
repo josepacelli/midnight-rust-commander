@@ -528,3 +528,78 @@ fn menu_superior_e_ctrl_x() {
     }
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn moderno_paineis_e_teclas_clicaveis() {
+    use crate::app::{App, Modal};
+    use crate::panel::ListMode;
+    use crate::theme::ThemeKind;
+    use egui::{Event, Id, Pos2, Rect, vec2};
+
+    let base = tmp("moderno");
+    let left = base.join("origem");
+    let right = base.join("destino");
+    fs::create_dir_all(&left).unwrap();
+    fs::create_dir_all(&right).unwrap();
+    for i in 0..25 {
+        fs::write(left.join(format!("item-{i:02}.txt")), "abc").unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("teste.png")));
+    app.set_theme(&ctx, ThemeKind::Modern);
+    app.panels = [Panel::new(left.clone()), Panel::new(right.clone())];
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, size, events| {
+        time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+        out.textures_delta.clear();
+    };
+    for size in [vec2(760., 480.), vec2(1024., 640.), vec2(1280., 800.)] {
+        for mode in [ListMode::Brief, ListMode::Long, ListMode::Full] {
+            app.panels[0].mode = mode;
+            frame(&mut app, size, vec![]);
+            frame(&mut app, size, vec![]);
+            let g = &app.geom[0];
+            assert!(g.rect.right() < app.geom[1].rect.left());
+            assert!(g.list.width() > 200. && g.rows >= 4);
+            assert_eq!(g.cols, if mode == ListMode::Brief { 2 } else { 1 });
+            let i = if mode == ListMode::Brief { g.rows } else { 1 };
+            let row = app.row_rect(0, i).unwrap();
+            assert!(g.list.contains_rect(row));
+            assert_eq!(app.hit_row(0, row.center()), Some(i));
+        }
+    }
+    let mut click = |app: &mut App, pos: Pos2| {
+        let size = vec2(1280., 800.);
+        frame(app, size, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let btn = Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(app, size, vec![btn]);
+        }
+    };
+    let header = app.geom[0].list.left_top() + vec2(60., -15.);
+    click(&mut app, header);
+    assert!(app.panels[0].reverse);
+    let mark = app.row_rect(0, 1).unwrap().left_center() + vec2(10., 0.);
+    click(&mut app, mark);
+    let name = app.panels[0].entries[1].name.clone();
+    assert!(app.panels[0].marked.contains(&name));
+    let row = app.row_rect(0, 2).unwrap().center();
+    click(&mut app, row);
+    assert_eq!(app.panels[0].cursor, 2);
+    let key = |n: usize| ctx.read_response(Id::new(("modern_key", n))).unwrap().rect.center();
+    click(&mut app, key(9));
+    assert!(app.menu.is_some());
+    app.menu = None;
+    click(&mut app, key(5));
+    let Modal::CopyMove { items, dest, kind: OpKind::Copy, .. } = &app.modal else { panic!("F5 não abriu o diálogo de cópia") };
+    assert_eq!(items, &[left.join(name)]);
+    assert_eq!(dest, &right.to_string_lossy());
+    let _ = fs::remove_dir_all(base);
+}

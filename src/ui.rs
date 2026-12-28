@@ -325,10 +325,12 @@ impl App {
         let native = self.cfg.theme == ThemeKind::Native;
         let font = FontId::proportional(14.0);
         let key_font = FontId::proportional(13.0);
+        let sem_simbolo_cmd = !native && cfg!(target_os = "macos") && !ctx.fonts_mut(|f| f.has_glyph(&key_font, '⌘'));
+        let shortcut = |key: &str| if sem_simbolo_cmd { key.replace('⌘', "Cmd+") } else { key.to_string() };
         let (bg, stroke_c, fg, key_fg, sel_bg, sel_fg, sep_c) = if native {
             (t.dialog_bg, Color32::from_gray(78), t.dialog_fg, Color32::from_gray(170), t.cursor_bg, Color32::WHITE, Color32::from_gray(80))
         } else {
-            (Color32::WHITE, Color32::from_rgb(205, 209, 215), t.panel_fg, Color32::from_rgb(96, 100, 108), Color32::from_rgb(196, 212, 238), t.panel_fg, Color32::from_rgb(222, 225, 230))
+            (t.dialog_bg, t.border, t.panel_fg, t.muted_fg, t.cursor_bg, t.cursor_fg, t.border)
         };
         let sep_h = 9.0;
         let pad = 5.0;
@@ -343,7 +345,7 @@ impl App {
                 if let MenuItem::Item { label, key, .. } = it {
                     lw = lw.max(f.layout_no_wrap(format!("✓ {label}"), font.clone(), Color32::WHITE).size().x);
                     if !key.is_empty() {
-                        kw = kw.max(f.layout_no_wrap(key.to_string(), key_font.clone(), Color32::WHITE).size().x);
+                        kw = kw.max(f.layout_no_wrap(shortcut(key), key_font.clone(), Color32::WHITE).size().x);
                     }
                 }
             }
@@ -394,7 +396,7 @@ impl App {
                         }
                         p.text(pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, font.clone(), tc);
                         if !key.is_empty() {
-                            p.text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, *key, key_font.clone(), kc);
+                            p.text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, shortcut(key), key_font.clone(), kc);
                         }
                         if resp.clicked() {
                             clicked = Some(*action);
