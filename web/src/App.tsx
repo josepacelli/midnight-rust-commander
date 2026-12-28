@@ -141,6 +141,10 @@ function Rows({ items }: { items: { t: string; d: string }[] }) {
 
 const ASSET_KEYS = ['-arm64.pkg', '-intel.pkg', '_amd64.deb', '_arm64.deb', 'windows-x64', 'windows-arm64']
 
+const macPkg = '~/Downloads/Midnight-Rust-Commander-0.1.6-arm64.pkg'
+const removeQuarantine = `xattr -d com.apple.quarantine ${macPkg}`
+const openInstaller = `open ${macPkg}`
+
 /** Links diretos da última release; sem rede, os botões levam à página de releases. */
 function useLatestAssets() {
   const [assets, setAssets] = useState<Record<string, string>>({})
@@ -230,6 +234,25 @@ function Sections() {
             </div>
           ))}
         </div>
+        <details className="mt-6 rounded-2xl border border-border bg-card p-5">
+          <summary className="cursor-pointer font-semibold">{t('install.macHelp')}</summary>
+          <p className="mt-4 font-medium">{t('install.macTrust')}</p>
+          <p className="mt-3">{t('install.macSettings')}</p>
+          <p className="mt-3">{t('install.macTerminal')}</p>
+          <ol className="list-decimal pl-5">
+            {[
+              [t('install.macRemove'), removeQuarantine],
+              [t('install.macCheck'), `xattr -l ${macPkg}`],
+              [t('install.macOpen'), openInstaller],
+            ].map(([label, command]) => (
+              <li key={command} className="mt-4">{label}
+                <pre className="mt-2 overflow-x-auto text-sm"><code>{command}</code></pre>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-5 font-semibold">{t('install.macCombined')}</p>
+          <pre className="mt-2 overflow-x-auto text-sm"><code>{`${removeQuarantine} && \\\n${openInstaller}`}</code></pre>
+        </details>
         <div className="mt-10 min-w-0">
           <h3 className="font-heading text-xl font-semibold">{t('install.source')}</h3>
           <p className="mt-2 text-muted-foreground">{t('install.sourceD')}</p>
