@@ -1,10 +1,10 @@
 //! Janelas de diálogo: confirmações, copiar/mover, criar pasta, buscar arquivo,
 //! favoritos, históricos, permissões, menu do usuário, configuração e progresso.
 
-use crate::app::{App, FindDialog, Modal};
+use crate::app::{App, FindDialog, Modal, Screen};
 use crate::config::{UserMenuItem, default_user_menu};
 use crate::fsutil;
-use crate::jobs::{self, ConflictAnswer, OpKind, Overwrite};
+use crate::jobs::{self, Control, ConflictAnswer, OpKind, Overwrite};
 use crate::panel::SortBy;
 use crate::theme::ThemeKind;
 use crate::ui::ellipsize_left;
@@ -64,7 +64,10 @@ MOUSE
 COMPACTAR
   Ctrl+Z                       compactar seleção em ZIP (ou TAR.GZ)
   Ctrl+Shift+Z                 extrair .zip / .tar / .tar.gz / .tgz
-  Durante a cópia: pular arquivo, pausar, segundo plano ou cancelar.
+  Na janela de copiar/mover/compactar: Alt+D destino, Alt+1/Alt+2 pasta
+  deste/do outro painel, Alt+B iniciar em segundo plano.
+  Durante a operação: Espaço pausa, Alt+P pula, Alt+B segundo plano
+  (de novo para restaurar), Esc pede confirmação para cancelar.
 
 COMANDOS
   Digite um comando e Enter: executa na pasta do painel ativo.
@@ -91,6 +94,73 @@ VISUALIZADOR (F3)
 EDITOR (F4)
   F2 ou Cmd/Ctrl+S salvar, F7 ou Cmd/Ctrl+F buscar, Shift+F7 próximo, F10/Esc sair.
 ";
+
+/// "\"nome\"" para um item, "N itens" para vários.
+fn describe(items: &[PathBuf]) -> String {
+    match items {
+        [one] => format!("\"{}\"", ellipsize_left(&one.file_name().unwrap_or_default().to_string_lossy(), 40)),
+        _ => format!("{} itens", items.len()),
+    }
+}
+
+/// Pasta de origem e os primeiros nomes da seleção.
+fn origin_label(items: &[PathBuf], ssh: Option<&crate::ssh::SshSession>) -> String {
+    let dir = items.first().and_then(|p| p.parent()).map(|p| p.display().to_string()).unwrap_or_default();
+    let server = ssh.map(|s| format!(" ({})", s.label())).unwrap_or_default();
+    let mut text = format!("Origem{server}: {}", ellipsize_left(&dir, 68));
+    if items.len() > 1 {
+        let names: Vec<_> = items.iter().take(3).map(|p| p.file_name().unwrap_or_default().to_string_lossy()).collect();
+        text.push_str(&format!("\nSeleção: {}", names.join(", ")));
+        if items.len() > 3 {
+            text.push_str(&format!(" e mais {}", items.len() - 3));
+        }
+    }
+    text
+}
+
+fn mode_label(mode: Overwrite) -> &'static str {
+    match mode {
+        Overwrite::Ask => "Perguntar",
+        Overwrite::All => "Substituir",
+        Overwrite::Skip => "Pular",
+        Overwrite::IfNewer => "Só se mais novo",
+    }
+}
+
+/// Atalho Alt+tecla. Descarta o texto que o macOS gera com Option.
+fn alt_key(ctx: &egui::Context, key: Key) -> bool {
+    ctx.input_mut(|i| {
+        let hit = i.consume_key(egui::Modifiers::ALT, key);
+        if hit {
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        }
+        hit
+    })
+}
+
+fn panel_shortcut(ctx: &egui::Context) -> Option<usize> {
+    [Key::Num1, Key::Num2].into_iter().position(|k| alt_key(ctx, k))
+}
+
+/// Botões que preenchem o destino com a pasta deste ou do outro painel.
+fn shortcut_buttons(ui: &mut egui::Ui, paths: &[Option<String>; 2], picked: Option<usize>, dest: &mut String) {
+    ui.horizontal(|ui| {
+        for (i, label) in ["Este painel (Alt+1)", "Outro painel (Alt+2)"].into_iter().enumerate() {
+            let Some(path) = &paths[i] else { continue };
+            if ui.small_button(label).clicked() || picked == Some(i) {
+                *dest = path.clone();
+            }
+        }
+    });
+}
+
+fn clock(s: u64) -> String {
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
 
 impl App {
     fn dialog_frame(&self, error: bool) -> egui::Frame {
@@ -138,8 +208,10 @@ impl App {
         let mut modal = std::mem::replace(&mut self.modal, Modal::None);
         let first = self.modal_new;
         self.modal_new = false;
-        let enter = ctx.input(|i| i.key_pressed(Key::Enter));
-        let esc = ctx.input(|i| i.key_pressed(Key::Escape));
+        // com uma lista suspensa aberta, Enter e Esc são dela
+        let popup = egui::Popup::is_any_open(ctx);
+        let enter = !popup && ctx.input(|i| i.key_pressed(Key::Enter));
+        let esc = !popup && ctx.input(|i| i.key_pressed(Key::Escape));
         let keep = self.draw_modal(ctx, &mut modal, first, enter, esc);
         if keep && self.modal.is_none() {
             self.modal = modal;
@@ -331,10 +403,6 @@ impl App {
                 }
             }
             Modal::CopyMove { kind, items, src_ssh, dest, dst_ssh, mode } => {
-                let mut answer = None;
-                if esc {
-                    answer = Some(false);
-                }
                 let is_scp = src_ssh.is_some() || dst_ssh.is_some();
                 let verb = match (src_ssh.is_some(), dst_ssh.is_some(), *kind) {
                     (false, true, OpKind::Copy) => "Enviar via SCP",
@@ -344,48 +412,72 @@ impl App {
                     (_, _, OpKind::Copy) => "Copiar",
                     (_, _, OpKind::Move) => "Mover",
                 };
-                let what = if items.len() == 1 {
-                    format!("\"{}\"", items[0].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
-                } else {
-                    format!("{} itens", items.len())
-                };
-                let dst_prefix = dst_ssh
-                    .as_ref()
-                    .map(|s| format!(" ({})", s.label()))
-                    .unwrap_or_default();
-                self.show(ctx, "copymove", false, 620.0, |ui| {
-                    Self::title(ui, verb);
-                    ui.label(format!("{verb} {what} para{dst_prefix}:"));
+                let title = format!("{verb} {}", describe(items));
+                let origin = origin_label(items, src_ssh.as_deref());
+                // atalhos só para painéis no mesmo lugar (local ou servidor) do destino
+                let shortcuts = [self.active, self.other()].map(|k| {
+                    let p = &self.panels[k];
+                    let same = match (&p.ssh, &*dst_ssh) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                        _ => false,
+                    };
+                    same.then(|| p.path.to_string_lossy().to_string())
+                });
+                let focus_dest = first || alt_key(ctx, Key::D);
+                let mut bg = self.start_bg ^ alt_key(ctx, Key::B);
+                let picked = panel_shortcut(ctx);
+                let mut answer = esc.then_some(false);
+                self.show(ctx, "copymove", false, 640.0, |ui| {
+                    Self::title(ui, &title);
+                    ui.label(RichText::new(origin).small());
+                    ui.add_space(6.0);
+                    ui.label(match dst_ssh {
+                        Some(s) => format!("Destino ({}):", s.label()),
+                        None => "Destino:".into(),
+                    });
                     let r = ui.add(egui::TextEdit::singleline(dest).desired_width(f32::INFINITY));
-                    if first {
+                    if focus_dest {
                         r.request_focus();
                     }
-                    if !is_scp {
-                        ui.add_space(6.0);
-                        ui.label("Se o arquivo já existir:");
-                        ui.horizontal_wrapped(|ui| {
-                            ui.radio_value(mode, Overwrite::Ask, "Perguntar");
-                            ui.radio_value(mode, Overwrite::All, "Substituir");
-                            ui.radio_value(mode, Overwrite::Skip, "Pular");
-                            ui.radio_value(mode, Overwrite::IfNewer, "Só se mais novo");
+                    if items.len() == 1 && !is_scp {
+                        ui.label(RichText::new("Para renomear, acrescente o novo nome ao destino.").small());
+                    }
+                    shortcut_buttons(ui, &shortcuts, picked, dest);
+                    ui.add_space(6.0);
+                    // Enter nestes controles age sobre eles, sem confirmar o diálogo
+                    let mut busy = false;
+                    if is_scp {
+                        ui.label("Via SCP, arquivos existentes no destino são substituídos sem perguntar.");
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label("Se o arquivo já existir:");
+                            busy |= egui::ComboBox::from_id_salt("conflict_mode")
+                                .width(200.0)
+                                .selected_text(mode_label(*mode))
+                                .show_ui(ui, |ui| {
+                                    for m in [Overwrite::Ask, Overwrite::All, Overwrite::Skip, Overwrite::IfNewer] {
+                                        ui.selectable_value(mode, m, mode_label(m));
+                                    }
+                                })
+                                .response
+                                .has_focus();
                         });
                     }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(200.0);
-                        if ui.button(b("OK")).clicked() || enter {
-                            answer = Some(true);
-                        }
-                        if ui.button(b("Cancelar")).clicked() {
-                            answer = Some(false);
-                        }
-                    });
+                    busy |= ui.checkbox(&mut bg, "Iniciar em segundo plano (Alt+B)").has_focus();
+                    if *kind == OpKind::Move {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Atenção: os itens sairão da origem.").strong());
+                    }
+                    self.footer(ui, verb.split(' ').next().unwrap_or(verb), "Alt+D destino · Alt+1 este painel · Alt+2 outro painel", enter && !busy, &mut answer);
                 });
+                self.start_bg = bg;
                 match answer {
                     Some(true) => {
                         let items = std::mem::take(items);
                         let (k, ss, d, ds, m) = (*kind, src_ssh.clone(), dest.clone(), dst_ssh.clone(), *mode);
                         self.start_copy_move_endpoints(ctx, k, items, ss, d, ds, m);
+                        self.job_bg |= bg && self.job.is_some();
                         false
                     }
                     Some(false) => false,
@@ -858,55 +950,55 @@ impl App {
             }
             Modal::UserMenu { sel, editing } => self.draw_user_menu(ctx, sel, editing, enter, esc),
             Modal::Compress { items, name, dest, format } => {
-                let mut answer = None;
-                if esc {
-                    answer = Some(false);
-                }
-                let n = items.len();
-                let what = if n == 1 {
-                    format!("\"{}\"", items[0].file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default())
-                } else {
-                    format!("{n} itens")
-                };
-                let other = self.panels[self.other()].path.to_string_lossy().to_string();
-                self.show(ctx, "compress", false, 600.0, |ui| {
-                    Self::title(ui, "Compactar");
-                    ui.label(format!("Compactar {what} em:"));
+                let title = format!("Compactar {}", describe(items));
+                let origin = origin_label(items, None);
+                let shortcuts = [
+                    items.first().and_then(|p| p.parent()).map(|p| p.to_string_lossy().to_string()),
+                    Some(self.panels[self.other()].path.to_string_lossy().to_string()),
+                ];
+                let focus_dest = alt_key(ctx, Key::D);
+                let mut bg = self.start_bg ^ alt_key(ctx, Key::B);
+                let picked = panel_shortcut(ctx);
+                let mut answer = esc.then_some(false);
+                self.show(ctx, "compress", false, 640.0, |ui| {
+                    Self::title(ui, &title);
+                    ui.label(RichText::new(origin).small());
+                    ui.add_space(6.0);
+                    ui.label("Nome do arquivo:");
                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
                     if first {
                         r.request_focus();
+                        let end = egui::text::CCursor::new(jobs::archive_stem(name).chars().count());
+                        let mut st = egui::text_edit::TextEditState::load(ui.ctx(), r.id).unwrap_or_default();
+                        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+                        st.store(ui.ctx(), r.id);
                     }
+                    let mut busy = false;
                     ui.horizontal(|ui| {
                         ui.label("Formato:");
                         let before = *format;
-                        ui.radio_value(format, jobs::ArchiveFormat::Zip, "ZIP");
-                        ui.radio_value(format, jobs::ArchiveFormat::TarGz, "TAR.GZ");
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            for (f, label) in [(jobs::ArchiveFormat::Zip, "  ZIP  "), (jobs::ArchiveFormat::TarGz, "  TAR.GZ  ")] {
+                                busy |= ui.selectable_value(format, f, label).has_focus();
+                            }
+                        });
                         if *format != before {
                             let stem = jobs::archive_stem(name);
                             *name = format!("{stem}{}", format.ext());
                         }
                     });
                     ui.label("Salvar na pasta:");
-                    ui.add(egui::TextEdit::singleline(dest).desired_width(f32::INFINITY));
-                    ui.horizontal(|ui| {
-                        if ui.small_button("Pasta deste painel").clicked() {
-                            *dest = items.first().and_then(|p| p.parent()).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                        }
-                        if ui.small_button("Pasta do outro painel").clicked() {
-                            *dest = other.clone();
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(180.0);
-                        if ui.button(b("Compactar")).clicked() || enter {
-                            answer = Some(true);
-                        }
-                        if ui.button(b("Cancelar")).clicked() {
-                            answer = Some(false);
-                        }
-                    });
+                    let r = ui.add(egui::TextEdit::singleline(dest).desired_width(f32::INFINITY));
+                    if focus_dest {
+                        r.request_focus();
+                    }
+                    shortcut_buttons(ui, &shortcuts, picked, dest);
+                    ui.add_space(6.0);
+                    busy |= ui.checkbox(&mut bg, "Iniciar em segundo plano (Alt+B)").has_focus();
+                    self.footer(ui, "Compactar", "Alt+D destino · Alt+1 este painel · Alt+2 outro painel", enter && !busy, &mut answer);
                 });
+                self.start_bg = bg;
                 match answer {
                     Some(true) => {
                         let mut nm = name.trim().to_string();
@@ -926,6 +1018,7 @@ impl App {
                         let items = std::mem::take(items);
                         let f = *format;
                         self.start_compress(ctx, items, archive, f);
+                        self.job_bg |= bg && self.job.is_some();
                         false
                     }
                     Some(false) => false,
@@ -1537,135 +1630,254 @@ impl App {
         !close
     }
 
+    /// Botões comuns dos diálogos de operação: o verbo e "Cancelar".
+    fn footer(&self, ui: &mut egui::Ui, verb: &str, hint: &str, enter: bool, answer: &mut Option<bool>) {
+        ui.add_space(10.0);
+        let mut cancel_focused = false;
+        ui.horizontal(|ui| {
+            let go = egui::Button::new(RichText::new(b(verb)).strong().color(self.theme.cursor_fg)).fill(self.theme.cursor_bg);
+            let go = ui.add(go).clicked();
+            let cancel = ui.button(b("Cancelar"));
+            cancel_focused = cancel.has_focus();
+            if cancel.clicked() {
+                *answer = Some(false);
+            } else if answer.is_none() && (go || (enter && !cancel_focused)) {
+                *answer = Some(true);
+            }
+        });
+        ui.label(RichText::new(format!("Enter confirma · Esc cancela · {hint}")).small());
+    }
+
     fn draw_job(&mut self, ctx: &egui::Context) {
-        let Some(job) = &self.job else { return };
-        let mut cancel = false;
-        let mut reply: Option<ConflictAnswer> = None;
-        let (title, current, db, tb, df, tf, conflict_info) = {
-            let p = job.progress.lock().unwrap();
-            let ci = p.conflict.as_ref().map(|c| {
-                (c.src.display().to_string(), c.dst.display().to_string(), c.src_size, c.dst_size, c.src_time.clone(), c.dst_time.clone())
-            });
-            (p.title.clone(), p.current.clone(), p.done_bytes, p.total_bytes, p.done_files, p.total_files, ci)
-        };
-        if let Some((src, dst, ss, ds, st, dt)) = conflict_info {
-            self.show(ctx, "conflict", true, 620.0, |ui| {
-                Self::title(ui, "O arquivo já existe");
-                ui.label(format!("Destino: {}", ellipsize_left(&dst, 70)));
-                ui.label(format!("   novo:  {} bytes   {}", fsutil::pretty_bytes(ss), st));
-                ui.label(format!("   atual: {} bytes   {}", fsutil::pretty_bytes(ds), dt));
-                ui.label(format!("Origem: {}", ellipsize_left(&src, 70)));
-                ui.add_space(6.0);
-                ui.label("Substituir este arquivo?");
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(b("Sim")).clicked() {
-                        reply = Some(ConflictAnswer::Yes);
-                    }
-                    if ui.button(b("Todos")).clicked() {
-                        reply = Some(ConflictAnswer::YesAll);
-                    }
-                    if ui.button(b("Não")).clicked() {
-                        reply = Some(ConflictAnswer::No);
-                    }
-                    if ui.button(b("Nenhum")).clicked() {
-                        reply = Some(ConflictAnswer::NoAll);
-                    }
-                    if ui.button(b("Se mais novo")).clicked() {
-                        reply = Some(ConflictAnswer::NewerAll);
-                    }
-                    if ui.button(b("Cancelar")).clicked() {
-                        reply = Some(ConflictAnswer::Cancel);
-                    }
-                });
-            });
-            if let Some(r) = reply {
-                let c = job.progress.lock().unwrap().conflict.take();
-                if let Some(c) = c {
-                    let _ = c.reply.send(r);
-                }
-            }
-            return;
+        if self.confirm_cancel {
+            self.draw_confirm_cancel(ctx);
+        } else if !self.draw_conflict(ctx) {
+            self.draw_progress(ctx);
         }
-        let (dest, fdone, ftot, counting, skipped) = {
-            let p = job.progress.lock().unwrap();
-            (p.dest.clone(), p.file_done, p.file_total, p.counting, p.skipped)
-        };
-        let paused = job.is_paused();
-        let secs = job.active_time().as_secs_f64().max(0.001);
-        let speed = db as f64 / secs;
-        let eta = if speed > 1.0 && tb > db { Some(((tb - db) as f64 / speed) as u64) } else { None };
-        let fmt_t = |s: u64| if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) };
-        let mut pause_toggle = false;
-        let mut skip = false;
-        let mut to_bg = false;
-        let errors = job.progress.lock().unwrap().errors.len();
-        self.show(ctx, "job", false, 600.0, |ui| {
-            Self::title(ui, if paused { format!("{title} (pausado)") } else { title.clone() }.as_str());
-            egui::Grid::new("job_grid").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-                ui.label(RichText::new("Origem:").strong());
-                ui.label(if counting { "contando arquivos...".to_string() } else { ellipsize_left(&current, 62) });
-                ui.end_row();
-                ui.label(RichText::new("Destino:").strong());
-                ui.label(ellipsize_left(&dest, 62));
-                ui.end_row();
-            });
-            ui.add_space(6.0);
-            if ftot > 0 {
-                ui.label(RichText::new("Arquivo atual").small());
-                ui.add(egui::ProgressBar::new(fdone as f32 / ftot as f32).text(format!("{} de {}", fsutil::human_size(fdone), fsutil::human_size(ftot))));
-            }
-            if tb > 0 || tf > 0 {
-                ui.label(RichText::new("Total").small());
-                let frac = if tb > 0 { db as f32 / tb as f32 } else { df as f32 / tf.max(1) as f32 };
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .show_percentage()
-                        .text(format!("{:.0}%  ·  {} de {}  ·  {} de {} arquivos", frac * 100.0, fsutil::human_size(db), fsutil::human_size(tb), df, tf)),
-                );
-            }
-            ui.add_space(4.0);
-            let mut info = format!("Velocidade: {}/s  ·  Decorrido: {}", fsutil::human_size(speed as u64), fmt_t(secs as u64));
-            if let Some(e) = eta {
-                info.push_str(&format!("  ·  Restante: ~{}", fmt_t(e)));
-            }
-            if skipped > 0 {
-                info.push_str(&format!("  ·  {skipped} pulados"));
-            }
-            if errors > 0 {
-                info.push_str(&format!("  ·  {errors} erros"));
-            }
-            ui.label(RichText::new(info).small());
-            ui.add_space(8.0);
+    }
+
+    fn cancel_job(&mut self) {
+        self.confirm_cancel = false;
+        let Some(job) = &self.job else { return };
+        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        job.pause.store(false, std::sync::atomic::Ordering::Relaxed);
+        // libera a tarefa que espera a resposta de um conflito
+        if let Some(c) = job.progress.lock().unwrap().conflict.take() {
+            let _ = c.reply.send(ConflictAnswer::Cancel);
+        }
+    }
+
+    fn draw_confirm_cancel(&mut self, ctx: &egui::Context) {
+        let mut answer = ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false);
+        self.show(ctx, "cancel_job", false, 420.0, |ui| {
+            Self::title(ui, "Cancelar a operação?");
+            ui.label("O que já foi processado não será desfeito.");
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button(b("Pular arquivo")).on_hover_text("Pula o arquivo que está sendo copiado agora").clicked() {
-                    skip = true;
+                let keep = ui.button(b("Continuar operação"));
+                if ui.memory(|m| m.focused()).is_none() {
+                    keep.request_focus();
                 }
-                if ui.button(b(if paused { "Continuar" } else { "Pausar" })).clicked() {
-                    pause_toggle = true;
+                if keep.clicked() {
+                    answer = Some(false);
                 }
-                if ui.button(b("Segundo plano")).on_hover_text("Esconde esta janela; o progresso fica no canto da tela").clicked() {
-                    to_bg = true;
-                }
-                if ui.button(b("Cancelar")).clicked() {
-                    cancel = true;
+                if ui.button(b("Cancelar operação")).clicked() {
+                    answer = Some(true);
                 }
             });
         });
-        if cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            job.pause.store(false, std::sync::atomic::Ordering::Relaxed);
+        match answer {
+            Some(true) => self.cancel_job(),
+            Some(false) => {
+                self.confirm_cancel = false;
+                self.conflict_focus = None;
+            }
+            None => {}
         }
+    }
+
+    /// Pergunta de sobrescrita, se houver. Retorna true se desenhou.
+    fn draw_conflict(&mut self, ctx: &egui::Context) -> bool {
+        let Some(job) = &self.job else { return false };
+        let info = job.progress.lock().unwrap().conflict.as_ref().map(|c| {
+            (c.src.clone(), c.dst.clone(), [c.src_size, c.dst_size], [c.src_time.clone(), c.dst_time.clone()])
+        });
+        let Some((src, dst, sizes, times)) = info else { return false };
+        let focus = self.conflict_focus.as_ref() != Some(&dst);
+        let mut reply = None;
+        let mut ask_cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+        self.show(ctx, "conflict", false, 640.0, |ui| {
+            Self::title(ui, "O arquivo já existe");
+            egui::Grid::new("conflict_grid").num_columns(3).striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
+                ui.label("");
+                ui.label(RichText::new("Origem (novo)").strong());
+                ui.label(RichText::new("Destino (atual)").strong());
+                ui.end_row();
+                ui.label("Nome");
+                for p in [&src, &dst] {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    ui.label(ellipsize_left(&name, 28)).on_hover_text(name);
+                }
+                ui.end_row();
+                ui.label("Pasta");
+                for p in [&src, &dst] {
+                    let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                    ui.label(ellipsize_left(&dir, 28)).on_hover_text(dir);
+                }
+                ui.end_row();
+                ui.label("Tamanho");
+                for n in sizes {
+                    ui.label(format!("{} bytes", fsutil::pretty_bytes(n)));
+                }
+                ui.end_row();
+                ui.label("Modificado");
+                for t in &times {
+                    ui.label(t);
+                }
+                ui.end_row();
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let skip = ui.button(b("Pular"));
+                if focus {
+                    skip.request_focus();
+                }
+                if skip.clicked() {
+                    reply = Some(ConflictAnswer::No);
+                }
+                if ui.button(b("Substituir")).clicked() {
+                    reply = Some(ConflictAnswer::Yes);
+                }
+                if ui.button(b("Cancelar operação")).clicked() {
+                    ask_cancel = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(b("Pular todos")).clicked() {
+                    reply = Some(ConflictAnswer::NoAll);
+                }
+                if ui.button(b("Substituir todos")).clicked() {
+                    reply = Some(ConflictAnswer::YesAll);
+                }
+                if ui.button(b("Substituir se mais novo (todos)")).clicked() {
+                    reply = Some(ConflictAnswer::NewerAll);
+                }
+            });
+        });
+        self.conflict_focus = Some(dst);
+        if ask_cancel {
+            self.confirm_cancel = true;
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            ctx.request_repaint();
+        } else if let Some(r) = reply {
+            let c = job.progress.lock().unwrap().conflict.take();
+            if let Some(c) = c {
+                let _ = c.reply.send(r);
+            }
+            self.conflict_focus = None;
+        }
+        true
+    }
+
+    fn draw_progress(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.job else { return };
+        let (title, current, dest, db, tb, df, tf, fdone, ftot, counting, skipped, errors) = {
+            let p = job.progress.lock().unwrap();
+            (p.title.clone(), p.current.clone(), p.dest.clone(), p.done_bytes, p.total_bytes, p.done_files, p.total_files, p.file_done, p.file_total, p.counting, p.skipped, p.errors.len())
+        };
+        let control = job.control;
+        let paused = job.is_paused();
+        let can_control = matches!(control, Control::Files | Control::Items);
+        let secs = job.active_time().as_secs_f64().max(0.001);
+        let speed = db as f64 / secs;
+        let eta = (speed > 1.0 && tb > db).then(|| ((tb - db) as f64 / speed) as u64);
+        let frac = if tb > 0 { db as f32 / tb as f32 } else { df as f32 / tf.max(1) as f32 };
+        let skip_label = if control == Control::Items { "Pular próximo item" } else { "Pular" };
+        // as teclas são consumidas antes dos botões para não acionar o que tiver foco
+        let space = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space));
+        let mut pause_toggle = can_control && space;
+        let mut skip = alt_key(ctx, Key::P) && can_control;
+        let mut to_bg = alt_key(ctx, Key::B);
+        let mut ask_cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+        self.show(ctx, "job", false, 640.0, |ui| {
+            Self::title(ui, if paused { format!("{title} (pausado)") } else { title.clone() }.as_str());
+            if counting {
+                ui.label("Contando arquivos…");
+            } else if control == Control::Opaque {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("O tar não informa o andamento. O cancelamento só vale quando ele terminar.");
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{:.0}%", frac * 100.0)).size(30.0).strong());
+                    if let Some(e) = eta {
+                        ui.label(RichText::new(format!("restam ~{}", clock(e))).size(18.0));
+                    }
+                });
+                ui.add(egui::ProgressBar::new(frac));
+                let mut info = if tb > 0 {
+                    format!("{} de {}", fsutil::human_size(db), fsutil::human_size(tb))
+                } else {
+                    format!("{df} de {tf} itens")
+                };
+                if db > 0 {
+                    info.push_str(&format!("  ·  {}/s", fsutil::human_size(speed as u64)));
+                }
+                ui.label(info);
+            }
+            if errors > 0 {
+                ui.label(RichText::new(format!("{errors} erros até agora")).strong());
+            }
+            ui.label(RichText::new(ellipsize_left(&current, 70)).small().weak());
+            egui::CollapsingHeader::new("Detalhes").id_salt("job_details").show(ui, |ui| {
+                ui.label(format!("Destino: {}", ellipsize_left(&dest, 62)));
+                if ftot > 0 {
+                    ui.label(RichText::new("Arquivo atual").small());
+                    ui.add(egui::ProgressBar::new(fdone as f32 / ftot as f32).text(format!("{} de {}", fsutil::human_size(fdone), fsutil::human_size(ftot))));
+                }
+                ui.label(format!("{df} de {tf} arquivos  ·  {skipped} pulados  ·  decorrido {}", clock(secs as u64)));
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if can_control {
+                    if ui.button(b(if paused { "Continuar" } else { "Pausar" })).on_hover_text("Espaço").clicked() {
+                        pause_toggle = true;
+                    }
+                    if ui.button(b(skip_label)).on_hover_text("Alt+P").clicked() {
+                        skip = true;
+                    }
+                }
+                if ui.button(b("Segundo plano")).on_hover_text("Alt+B").clicked() {
+                    to_bg = true;
+                }
+                if ui.button(b("Cancelar")).on_hover_text("Esc").clicked() {
+                    ask_cancel = true;
+                }
+            });
+            let keys = if can_control { "Espaço pausa · Alt+P pula · " } else { "" };
+            ui.label(RichText::new(format!("{keys}Alt+B segundo plano · Esc cancela")).small());
+        });
         if skip {
             job.skip.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if pause_toggle {
             if let Some(j) = self.job.as_mut() {
-                let p = j.is_paused();
-                j.set_paused(!p);
+                j.set_paused(!paused);
             }
         }
-        if to_bg {
-            self.job_bg = true;
+        self.job_bg |= to_bg;
+        if ask_cancel {
+            self.confirm_cancel = true;
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
@@ -1678,19 +1890,23 @@ impl App {
             (p.title.clone(), p.done_bytes, p.total_bytes, p.done_files, p.total_files)
         };
         let frac = if tb > 0 { db as f32 / tb as f32 } else { df as f32 / tf.max(1) as f32 };
+        let paused = job.is_paused();
+        let opaque = job.control == Control::Opaque;
         let screen = ctx.content_rect();
-        let mut show = false;
+        // só nos painéis: no editor o Option+B do macOS digitaria um caractere
+        let mut show = matches!(self.screen, Screen::Panels) && self.modal.is_none() && self.menu.is_none() && alt_key(ctx, Key::B);
         let mut cancel = false;
         egui::Area::new(egui::Id::new("job_mini"))
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(screen.right() - 330.0, screen.bottom() - 110.0))
+            .fixed_pos(egui::pos2(screen.right() - 330.0, screen.bottom() - 120.0))
             .show(ctx, |ui| {
                 self.dialog_frame(false).show(ui, |ui| {
                     ui.set_width(280.0);
-                    ui.label(RichText::new(format!("{title} em segundo plano")).strong());
-                    ui.add(egui::ProgressBar::new(frac).text(format!("{:.0}%  ·  {df}/{tf}", frac * 100.0)));
+                    ui.label(RichText::new(if paused { format!("{title} (pausado)") } else { title }).strong());
+                    let bar = if opaque { "em andamento".to_string() } else { format!("{:.0}%  ·  {df}/{tf}", frac * 100.0) };
+                    ui.add(egui::ProgressBar::new(if opaque { 0.0 } else { frac }).text(bar));
                     ui.horizontal(|ui| {
-                        if ui.button(b("Mostrar")).clicked() {
+                        if ui.button(b("Mostrar (Alt+B)")).clicked() {
                             show = true;
                         }
                         if ui.button(b("Cancelar")).clicked() {
@@ -1699,12 +1915,9 @@ impl App {
                     });
                 });
             });
-        if show {
+        if show || cancel {
             self.job_bg = false;
-        }
-        if cancel {
-            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            job.pause.store(false, std::sync::atomic::Ordering::Relaxed);
+            self.confirm_cancel = cancel;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }

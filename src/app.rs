@@ -229,6 +229,12 @@ pub struct App {
     pub hist_nav: Option<usize>,
     pub job: Option<Job>,
     pub job_bg: bool,
+    /// Opção "iniciar em segundo plano" do diálogo aberto.
+    pub start_bg: bool,
+    /// Aguardando confirmação para cancelar a operação.
+    pub confirm_cancel: bool,
+    /// Destino do conflito cujo botão "Pular" já recebeu o foco.
+    pub conflict_focus: Option<PathBuf>,
     pub drag: Option<DragState>,
     pub geom: [PanelGeom; 2],
     pub job_from: Option<usize>,
@@ -328,6 +334,9 @@ impl App {
             job: None,
             job_from: None,
             job_bg: false,
+            start_bg: false,
+            confirm_cancel: false,
+            conflict_focus: None,
             drag: None,
             geom: [PanelGeom::default(); 2],
             dirsize: None,
@@ -389,6 +398,7 @@ impl App {
     pub fn open_modal(&mut self, m: Modal) {
         self.modal = m;
         self.modal_new = true;
+        self.start_bg = false;
         self.menu = None;
     }
 
@@ -1048,8 +1058,11 @@ impl App {
             let p = job.progress.lock().unwrap();
             let errors = p.errors.clone();
             let title = p.title.clone();
+            let skipped = p.skipped;
             drop(p);
             self.job_bg = false;
+            self.confirm_cancel = false;
+            self.conflict_focus = None;
             if let Some(side) = self.job_from.take() {
                 self.panels[side].marked.clear();
             }
@@ -1060,6 +1073,12 @@ impl App {
                     text.push_str(&format!("\n… e mais {} erros", errors.len() - 30));
                 }
                 self.message(&format!("{title}: erros"), text, true);
+            } else if job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                self.flash(ctx, "Operação cancelada");
+            } else if skipped > 0 {
+                self.flash(ctx, format!("{} ({skipped} pulados)", done_message(&title)));
+            } else {
+                self.flash(ctx, done_message(&title));
             }
         }
         // tamanhos de pastas
@@ -1631,6 +1650,20 @@ impl App {
                 self.panels[self.active].mode = ListMode::Full;
             }
         }
+    }
+}
+
+fn done_message(title: &str) -> &'static str {
+    match title.split(' ').next().unwrap_or_default() {
+        "Copiando" => "Cópia concluída",
+        "Movendo" => "Movimentação concluída",
+        "Baixando" => "Download concluído",
+        "Enviando" if title.contains("Lixeira") => "Itens enviados para a Lixeira",
+        "Enviando" => "Envio concluído",
+        "Apagando" => "Exclusão concluída",
+        "Compactando" => "Compactação concluída",
+        "Extraindo" => "Extração concluída",
+        _ => "Operação concluída",
     }
 }
 

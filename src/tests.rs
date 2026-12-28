@@ -603,3 +603,91 @@ fn moderno_paineis_e_teclas_clicaveis() {
     assert_eq!(dest, &right.to_string_lossy());
     let _ = fs::remove_dir_all(base);
 }
+
+#[test]
+fn copia_pelo_teclado_com_conflito_e_cancelamento() {
+    use crate::app::{Action, App};
+    use egui::{Event, Key, Modifiers};
+    let base = tmp("teclado");
+    let (left, right) = (base.join("esq"), base.join("dir"));
+    fs::create_dir_all(&left).unwrap();
+    fs::create_dir_all(&right).unwrap();
+    fs::write(left.join("a.txt"), "novo").unwrap();
+    fs::write(right.join("a.txt"), "atual").unwrap();
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+    app.panels = [Panel::new(left.clone()), Panel::new(right.clone())];
+    app.panels[0].cursor = 1;
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events: Vec<Event>| {
+        time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 640.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+        out.textures_delta.clear();
+    };
+    let key = |key, modifiers, pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+    let mut press = |app: &mut App, k, m| {
+        frame(app, vec![key(k, m, true)]);
+        frame(app, vec![key(k, m, false)]);
+    };
+    let wait_conflict = |app: &App| {
+        for _ in 0..300 {
+            if app.job.as_ref().unwrap().progress.lock().unwrap().conflict.is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("sem conflito");
+    };
+
+    app.run_action(&ctx, Action::Copy);
+    press(&mut app, Key::Num0, Modifiers::NONE);
+    press(&mut app, Key::B, Modifiers::ALT);
+    press(&mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.job_bg, "Alt+B deve iniciar em segundo plano");
+    wait_conflict(&app);
+    // Esc pede confirmação; Esc de novo volta ao conflito sem cancelar
+    press(&mut app, Key::Escape, Modifiers::NONE);
+    assert!(app.confirm_cancel);
+    press(&mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.confirm_cancel);
+    press(&mut app, Key::Num0, Modifiers::NONE);
+    // o foco padrão é "Pular"
+    press(&mut app, Key::Enter, Modifiers::NONE);
+    for _ in 0..300 {
+        if app.job.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        press(&mut app, Key::Num0, Modifiers::NONE);
+    }
+    assert!(app.job.is_none());
+    assert_eq!(fs::read_to_string(right.join("a.txt")).unwrap(), "atual");
+    assert!(app.flash.as_ref().is_some_and(|f| f.0.contains("concluída")));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn compactar_seleciona_nome_sem_extensao() {
+    use crate::app::{Action, App, Modal};
+    let base = tmp("nome-zip");
+    fs::write(base.join("notas.txt"), "x").unwrap();
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+    app.panels = [Panel::new(base.clone()), Panel::new(base.clone())];
+    app.panels[0].cursor = 1;
+    app.run_action(&ctx, Action::Compress);
+    for events in [vec![], vec![], vec![egui::Event::Text("novo".into())]] {
+        let input = egui::RawInput { events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+        out.textures_delta.clear();
+    }
+    let Modal::Compress { name, .. } = &app.modal else { panic!("sem diálogo") };
+    assert_eq!(name, "novo.zip");
+    let _ = fs::remove_dir_all(&base);
+}

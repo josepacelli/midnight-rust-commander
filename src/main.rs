@@ -256,7 +256,10 @@ fn main() -> eframe::Result<()> {
                         "menu" => {
                             app.menu = Some((1, 0));
                         }
-                        "copy" => app.run_action(&ctx, Action::Copy),
+                        "copy" => {
+                            app.panels[0].cursor = 1.min(app.panels[0].entries.len().saturating_sub(1));
+                            app.run_action(&ctx, Action::Copy);
+                        }
                         "find" => app.run_action(&ctx, Action::FindFile),
                         "config" => app.run_action(&ctx, Action::Config),
                         "ssh" => app.run_action(&ctx, Action::SshConnect(1)),
@@ -280,6 +283,14 @@ fn main() -> eframe::Result<()> {
                             if let Some(j) = app.job.as_mut() {
                                 j.set_paused(true);
                             }
+                        }
+                        "conflict" => {
+                            let d = std::env::temp_dir().join("mcgui-shot-conflict");
+                            let _ = std::fs::create_dir_all(d.join("destino"));
+                            let f = d.join("relatorio.txt");
+                            let _ = std::fs::write(&f, "novo conteúdo");
+                            let _ = std::fs::write(d.join("destino/relatorio.txt"), "atual");
+                            app.start_copy_move(&ctx, jobs::OpKind::Copy, vec![f], d.join("destino").to_string_lossy().to_string(), jobs::Overwrite::Ask);
                         }
                         "compress" => {
                             app.panels[0].cursor = 1.min(app.panels[0].entries.len().saturating_sub(1));

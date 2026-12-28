@@ -59,7 +59,21 @@ pub struct Progress {
     pub skipped: u64,
 }
 
+/// O que a operação permite controlar enquanto roda.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Control {
+    /// Pausa e pula o arquivo atual.
+    Files,
+    /// SCP: pausa e pula só entre os itens selecionados.
+    Items,
+    /// Sem pausa nem pular (apagar).
+    Fixed,
+    /// `tar` externo: sem pausa, pular nem progresso.
+    Opaque,
+}
+
 pub struct Job {
+    pub control: Control,
     pub progress: Arc<Mutex<Progress>>,
     pub cancel: Arc<AtomicBool>,
     pub pause: Arc<AtomicBool>,
@@ -76,6 +90,7 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         (
             Job {
+                control: Control::Files,
                 progress: progress.clone(),
                 cancel: cancel.clone(),
                 pause: Arc::new(AtomicBool::new(false)),
@@ -500,7 +515,8 @@ impl Worker {
 }
 
 pub fn start_delete(sources: Vec<PathBuf>, to_trash: bool, ctx: egui::Context) -> Job {
-    let (job, progress, cancel) = Job::new(if to_trash { "Enviando para a Lixeira" } else { "Apagando" });
+    let (mut job, progress, cancel) = Job::new(if to_trash { "Enviando para a Lixeira" } else { "Apagando" });
+    job.control = Control::Fixed;
     std::thread::spawn(move || {
         {
             let mut p = progress.lock().unwrap();
@@ -720,7 +736,10 @@ fn zip_name(rel: &Path) -> String {
 }
 
 pub fn start_compress(sources: Vec<PathBuf>, archive: PathBuf, format: ArchiveFormat, ctx: egui::Context) -> Job {
-    let (job, progress, cancel) = Job::new("Compactando");
+    let (mut job, progress, cancel) = Job::new("Compactando");
+    if format == ArchiveFormat::TarGz {
+        job.control = Control::Opaque;
+    }
     let (pause, skip) = (job.pause.clone(), job.skip.clone());
     std::thread::spawn(move || {
         let base = sources.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
@@ -823,7 +842,9 @@ fn zip_write(w: &mut Worker, sources: &[PathBuf], base: &Path, archive: &Path) -
         };
         zw.start_file(name, opts).map_err(|e| e.to_string())?;
         match w.pump(&mut input, &mut zw, &path) {
-            Ok(_) => {}
+            Ok(true) => {}
+            // pulado: não deixa uma entrada truncada no zip
+            Ok(false) => zw.abort_file().map_err(|e| e.to_string())?,
             Err(e) => w.err(e),
         }
         w.progress.lock().unwrap().done_files += 1;
@@ -833,7 +854,10 @@ fn zip_write(w: &mut Worker, sources: &[PathBuf], base: &Path, archive: &Path) -
 }
 
 pub fn start_extract(archive: PathBuf, dest: PathBuf, mode: Overwrite, ctx: egui::Context) -> Job {
-    let (job, progress, cancel) = Job::new("Extraindo");
+    let (mut job, progress, cancel) = Job::new("Extraindo");
+    if archive_kind(&archive.file_name().unwrap_or_default().to_string_lossy()) != Some("zip") {
+        job.control = Control::Opaque;
+    }
     let (pause, skip) = (job.pause.clone(), job.skip.clone());
     std::thread::spawn(move || {
         let mut w = Worker { progress: progress.clone(), cancel: cancel.clone(), pause, skip, mode, ctx: ctx.clone() };
@@ -961,7 +985,8 @@ pub fn start_scp_transfer(
         _ if kind == OpKind::Copy => "Copiando via SSH/SCP",
         _ => "Movendo via SSH/SCP",
     };
-    let (job, progress, cancel) = Job::new(title);
+    let (mut job, progress, cancel) = Job::new(title);
+    job.control = Control::Items;
     let (pause, skip) = (job.pause.clone(), job.skip.clone());
     let dest = if cfg!(windows) && dst_ssh.is_some() { dest.replace('\\', "/") } else { dest };
 
@@ -1088,7 +1113,8 @@ pub fn start_remote_delete(
     items: Vec<PathBuf>,
     ctx: egui::Context,
 ) -> Job {
-    let (job, progress, cancel) = Job::new("Apagando no servidor SSH");
+    let (mut job, progress, cancel) = Job::new("Apagando no servidor SSH");
+    job.control = Control::Fixed;
     std::thread::spawn(move || {
         {
             let mut p = progress.lock().unwrap();
