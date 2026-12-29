@@ -3,9 +3,36 @@
 [![Tests](https://github.com/josepacelli/midnight-rust-commander/actions/workflows/tests.yml/badge.svg)](https://github.com/josepacelli/midnight-rust-commander/actions/workflows/tests.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-[Site](https://mc-rust.jpmo.dev.br/) · Reescrita em Rust do [Midnight Commander](https://github.com/josepacelli/mc), para macOS, Linux e Windows.
+[Baixar a versão mais recente](https://github.com/josepacelli/midnight-rust-commander/releases/latest) · [Site](https://mc-rust.jpmo.dev.br/) · [Como compilar](#como-compilar-e-executar)
 
-Gerenciador de arquivos gráfico de dois painéis escrito em **Rust** (`eframe` / `egui`), pensado para rodar em **macOS**, **Linux** e **Windows**.
+Gerenciador de arquivos gráfico para **macOS, Linux e Windows**, inspirado no [Midnight Commander](https://github.com/josepacelli/mc) e escrito em Rust com `eframe` e `egui`. Abra a origem em um painel e o destino no outro para copiar, mover ou extrair arquivos pelo teclado ou com o mouse.
+
+![Midnight Rust Commander com duas pastas abertas no tema Moderno Claro](web/public/screenshots/panels.png)
+
+## Compactação nativa na versão 1.0.0
+
+O aplicativo usa bibliotecas Rust para abrir, extrair e criar arquivos compactados. Essas operações dispensam a instalação de `7z`, `unrar`, `tar` ou `gzip`.
+
+| Formato | Navegar e visualizar | Extrair | Criar |
+|---|:---:|:---:|:---:|
+| ZIP e 7Z | Sim | Sim | Sim |
+| JAR e RAR | Sim | Sim | — |
+| TAR, TAR.GZ, TAR.XZ e TAR.BZ2 | Sim | Sim | Sim |
+| GZIP (`.gz` ou `.gzip`) | — | Sim | Um arquivo |
+
+Também são reconhecidas as extensões `.tar.gzip`, `.tgz`, `.txz`, `.tbz` e `.tbz2`. Para reunir uma pasta ou vários arquivos com GZIP, escolha **TAR.GZ**.
+
+### Como extrair só o que você precisa
+
+1. Abra a pasta de destino em um painel. No outro, selecione o arquivo compactado local e pressione `Enter`.
+2. Use `Ctrl+F` para buscar por nome e `F3` para visualizar um arquivo de até 16 MiB.
+3. Marque os itens com `Espaço` e pressione `F5` para extrair a seleção. Confira o destino e confirme.
+
+![Navegação dentro de um ZIP à esquerda e pasta de destino à direita](web/public/screenshots/archive.png)
+
+Para **extrair tudo**, selecione o arquivo compactado e pressione `Ctrl+Shift+Z`. Para **criar um compactado**, marque os itens e pressione `Ctrl+Z`. Você pode pausar ou cancelar as duas operações.
+
+**Limites:** a navegação é somente leitura. Arquivos com senha e RAR divididos em volumes não são suportados. A extração ignora links e caminhos inseguros. A leitura de TAR comprimido é sequencial, por isso abrir o índice ou chegar aos últimos itens pode demorar.
 
 ## Instalação (releases)
 
@@ -17,27 +44,11 @@ Binários prontos na [página de releases](https://github.com/josepacelli/midnig
 | Linux (amd64 / arm64) | `midnight-rust-commander_<versão>_amd64.deb` / `_arm64.deb` |
 | Windows (x64 / arm64) | `midnight-rust-commander_windows-<arquitetura>-<versão>.msi` ou `.zip` portátil |
 
-Todos os artefatos gerados ficam em `packaging/output/`:
-
-```bash
-./packaging/macos/build-pkg-output.sh      # .pkg do macOS, da arquitetura do Mac que compila (só no macOS)
-./packaging/linux/build-deb.sh [amd64|arm64]  # .deb (requer Docker)
-./packaging/windows/build-windows.sh [x64|arm64|all]  # .msi e .zip portátil (requer Docker)
-```
-
-Os pacotes do Linux e do Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
-
-No GitHub Actions, **Build packages** testa e compila em três runners, um por sistema. Cada runner gera as duas arquiteturas em sequência: macOS Intel e Apple Silicon, Linux amd64 e arm64, Windows ARM64 e x64. O Windows testa a instalação e a remoção dos dois MSI. A publicação só começa depois que os três builds terminam e exige os oito arquivos.
-
-Nova versão: em **Actions → Nova versão → Run workflow**, escolha `patch`, `minor` ou `major`. O workflow incrementa o `Cargo.toml`/`Cargo.lock`, commita na `main`, cria a tag `v<versão>`, gera os pacotes e publica a release. Pushes na `main` e execuções manuais de **Build packages** só geram artifacts.
-
 Como instalar:
 
 - **macOS:** escolha `arm64` (Apple Silicon) ou `intel` (Mac Intel). Abra o `.pkg`, siga o instalador e abra **Midnight Rust Commander** na pasta **Aplicativos**.
-- **Linux:** `sudo apt install ./midnight-rust-commander_<versão>_amd64.deb`
+- **Debian e Ubuntu:** na pasta do download, execute `sudo apt install ./midnight-rust-commander_1.0.0_amd64.deb`. Ajuste a versão e a arquitetura conforme o nome do arquivo baixado.
 - **Windows:** execute o `.msi` da sua arquitetura para instalar em Arquivos de Programas e criar o atalho no menu Iniciar. Para uso portátil, extraia todo o `.zip` e execute `midnight-rust-commander.exe`. Os pacotes não têm assinatura digital.
-
-A partir da versão 1.0.0, a leitura e a compactação usam bibliotecas Rust. Não é preciso instalar `tar`, `gzip`, `7z` ou `unrar` para essas operações.
 
 ### Abrir pelo Terminal no macOS
 
@@ -91,9 +102,6 @@ open ~/Downloads/Midnight-Rust-Commander-1.0.0-arm64.pkg
 - **Cópia e movimentação com diálogo detalhado**: barras de progresso do arquivo atual e do total, velocidade, tempo estimado, pausar/continuar, pular arquivo e enviar para segundo plano.
 - **Arrastar e soltar (Drag & Drop)** entre o painel da esquerda e o da direita (nos dois sentidos) e recebendo itens externos; segure `Shift` ao soltar para mover.
 - **Menu de contexto com botão direito** em todas as linhas dos painéis.
-- **Compactação (`Ctrl+Z`)** em ZIP, 7Z, TAR, TAR.GZ, TAR.XZ e TAR.BZ2. GZIP avulso comprime um único arquivo. Use `Ctrl+Shift+Z` para extrair.
-- **Navegação em compactados locais**: ZIP, JAR, RAR, 7Z, TAR e suas variantes acima, inclusive `.tar.gzip`, `.tgz`, `.txz`, `.tbz` e `.tbz2`. `Enter` entra, `F3` visualiza até 16 MiB, `F5` extrai a seleção e `Ctrl+F` busca por nome. A navegação é somente leitura. Arquivos com senha e RAR divididos em volumes não são suportados.
-- **Arquivos grandes**: a leitura de TAR comprimido é sequencial, então abrir o índice ou alcançar um item no fim pode demorar. A compactação e a extração permitem pausar ou cancelar. Links e caminhos inseguros não são extraídos.
 - **Conexão remota SCP / SSH** estilo WinSCP (`Cmd/Ctrl+K` ou botão `SSH` no painel): leitura automática do `~/.ssh/config`, perfis salvos, autenticação por chave ou senha, navegação remota, edição e transferência entre máquina local e servidor.
 - **Ferramentas extras**: busca de arquivos, pastas favoritas, comparação de pastas, alteração de permissões (`chmod`), links simbólicos e linha de comando integrada com histórico.
 
@@ -120,7 +128,21 @@ No **Linux** e no **Windows**, o mesmo comando `cargo build --release` gera o ex
 midnight-rust-commander [pasta_esquerda] [pasta_direita]
 ```
 
-## Instalador nativo para macOS (`.pkg`)
+## Gerar instaladores e publicar versões
+
+Os scripts abaixo gravam os pacotes em `packaging/output/` e usam a versão de `Cargo.toml`. Para gerar os pacotes de Linux e Windows localmente, instale o Docker.
+
+```bash
+./packaging/macos/build-pkg-output.sh       # No macOS, para a arquitetura do Mac atual
+./packaging/linux/build-deb.sh amd64        # Ou arm64
+./packaging/windows/build-windows.sh all    # Ou x64 ou arm64
+```
+
+No GitHub Actions, **Build packages** testa e compila em três ambientes, um por sistema. Cada um gera pacotes para duas arquiteturas. No Windows, o fluxo também instala, executa e remove os dois MSI. A publicação exige os oito arquivos: dois `.pkg`, dois `.deb`, dois `.msi` e dois `.zip`.
+
+Para publicar, acesse **Actions → Nova versão → Run workflow** e escolha `patch`, `minor` ou `major`. O fluxo atualiza `Cargo.toml` e `Cargo.lock`, cria o commit na `main` e a tag `v<versão>`, gera os pacotes e publica a versão. Enviar uma tag `v<versão>` diretamente também aciona a publicação. Uma execução manual de **Build packages** ou um build da `main` gera apenas artefatos.
+
+### Instalador nativo para macOS (`.pkg`)
 
 Para compilar o aplicativo otimizado, montar o pacote `Midnight Rust Commander.app` com ícone em alta resolução e gerar o instalador `Midnight Rust Commander.pkg` (que instala em `/Applications`):
 
