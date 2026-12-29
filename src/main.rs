@@ -275,6 +275,13 @@ fn main() -> eframe::Result<()> {
                                 app.menu = Some((1, 0));
                             }
                         }
+                        "modern-dark" | "config-modern-dark" => {
+                            app.set_theme(&ctx, theme::ThemeKind::ModernDark);
+                            if state == "config-modern-dark" {
+                                app.run_action(&ctx, Action::Config);
+                            }
+                        }
+                        "native" => app.set_theme(&ctx, theme::ThemeKind::Native),
                         "dark" => app.set_theme(&ctx, theme::ThemeKind::Dark),
                         "progress" => {
                             // cópia de teste numa pasta temporária, pausada para a captura

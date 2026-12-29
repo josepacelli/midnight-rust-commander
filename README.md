@@ -52,33 +52,33 @@ O Gatekeeper pode bloquear o instalador ou o app por falta de assinatura. Só pr
 
 Após tentar abrir o arquivo, vá a **Ajustes do Sistema → Privacidade e Segurança**. Localize o aviso sobre o Midnight Rust Commander e clique em **Abrir mesmo assim**.
 
-Como alternativa para o `.pkg`, abra o **Terminal**. O exemplo usa a versão `0.1.8` para Apple Silicon em `~/Downloads`. Ajuste o nome conforme o arquivo baixado (em Macs Intel, troque `arm64` por `intel`).
+Como alternativa para o `.pkg`, abra o **Terminal**. O exemplo usa a versão `0.1.9` para Apple Silicon em `~/Downloads`. Ajuste o nome conforme o arquivo baixado (em Macs Intel, troque `arm64` por `intel`).
 
 1. Remova o atributo de quarentena apenas desse instalador:
    ```sh
-   xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg
+   xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg
    ```
 2. Liste os atributos e confirme que `com.apple.quarantine` não aparece:
    ```sh
-   xattr -l ~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg
+   xattr -l ~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg
    ```
 3. Abra o instalador:
    ```sh
-   open ~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg
+   open ~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg
    ```
 
 **Comando único** para remover a quarentena e abrir o instalador se a remoção funcionar:
 
 ```sh
-xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg && \
-open ~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg
+xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg && \
+open ~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg
 ```
 
 ## Funcionalidades principais
 
 - **Dois painéis lado a lado** com navegação rápida por teclado e mouse, ordenação, filtros, visualização rápida e painel de informações.
 - **Três estilos visuais integrados**:
-  - **Moderno** (padrão, com barra lateral de locais e dois painéis de arquivos)
+  - **Moderno Claro** (padrão, com barra lateral e dois painéis). Para usar a versão escura, selecione **Opções → Moderno Escuro**.
   - **Nativo escuro** (formato clássico do Midnight Commander com visual gráfico moderno)
   - **Clássico** (painéis azuis no estilo tradicional)
 - **Barra completa F1–F10**: Ajuda (`F1`), Menu do usuário (`F2`), Visualizar texto/hexadecimal (`F3`), Editor interno (`F4`), Copiar (`F5`), Renomear/Mover (`F6`), Nova pasta (`F7`), Excluir (`F8`), Menu superior (`F9`) e Sair (`F10`).

@@ -1117,7 +1117,7 @@ impl App {
                         ui.checkbox(&mut cfg.external_viewer, "Usar visualizador externo (F3)");
                         let ui = &mut cols[1];
                         ui.label(RichText::new("Aparência").strong());
-                        for k in [ThemeKind::Native, ThemeKind::Modern, ThemeKind::Classic, ThemeKind::Dark, ThemeKind::Light] {
+                        for k in [ThemeKind::Native, ThemeKind::Modern, ThemeKind::ModernDark, ThemeKind::Classic, ThemeKind::Dark, ThemeKind::Light] {
                             ui.radio_value(&mut theme, k, k.label());
                         }
                         ui.add(egui::Slider::new(&mut font, 10.0..=22.0).step_by(1.0).text("fonte"));

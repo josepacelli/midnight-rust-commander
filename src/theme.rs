@@ -8,19 +8,29 @@ use serde::{Deserialize, Serialize};
 pub enum ThemeKind {
     Native,
     Modern,
+    ModernDark,
     Classic,
     Dark,
     Light,
 }
 
 impl ThemeKind {
+    pub fn is_modern(self) -> bool {
+        matches!(self, Self::Modern | Self::ModernDark)
+    }
+
+    pub fn is_graphical(self) -> bool {
+        self.is_modern() || self == Self::Native
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ThemeKind::Native => "Nativo escuro",
-            ThemeKind::Modern => "Moderno (interface gráfica)",
+            ThemeKind::Modern => "Moderno Claro",
+            ThemeKind::ModernDark => "Moderno Escuro",
             ThemeKind::Classic => "Clássico (azul)",
-            ThemeKind::Dark => "Escuro moderno",
-            ThemeKind::Light => "Claro moderno",
+            ThemeKind::Dark => "Clássico escuro",
+            ThemeKind::Light => "Clássico claro",
         }
     }
 }
@@ -246,6 +256,46 @@ impl Theme {
                 accent: rgb(176, 166, 40),
                 marked_bg: rgb(58, 54, 24),
             },
+            ThemeKind::ModernDark => Theme {
+                panel_bg: rgb(24, 33, 48),
+                panel_fg: rgb(228, 235, 247),
+                border: rgb(57, 74, 99),
+                header_fg: rgb(180, 197, 222),
+                dir_fg: rgb(228, 235, 247),
+                exec_fg: rgb(123, 216, 160),
+                link_fg: rgb(111, 211, 219),
+                archive_fg: rgb(213, 167, 250),
+                media_fg: rgb(110, 203, 238),
+                doc_fg: rgb(228, 235, 247),
+                temp_fg: rgb(151, 168, 191),
+                source_fg: rgb(228, 235, 247),
+                marked_fg: rgb(255, 216, 138),
+                cursor_bg: rgb(33, 91, 189),
+                cursor_fg: Color32::WHITE,
+                cursor_inactive_bg: rgb(45, 61, 86),
+                title_active_bg: rgb(29, 47, 74),
+                title_active_fg: rgb(148, 194, 255),
+                menubar_bg: rgb(12, 24, 44),
+                menubar_fg: Color32::WHITE,
+                fkey_num_bg: rgb(34, 55, 87),
+                fkey_num_fg: rgb(148, 194, 255),
+                fkey_lbl_bg: rgb(24, 33, 48),
+                fkey_lbl_fg: rgb(207, 220, 240),
+                cmd_bg: rgb(24, 33, 48),
+                cmd_fg: rgb(228, 235, 247),
+                hint_fg: rgb(165, 183, 208),
+                dialog_bg: rgb(30, 42, 61),
+                dialog_fg: rgb(228, 235, 247),
+                input_bg: rgb(16, 24, 38),
+                error_bg: rgb(153, 45, 56),
+                viewer_bg: rgb(24, 33, 48),
+                viewer_fg: rgb(228, 235, 247),
+                viewer_hl: rgb(89, 72, 28),
+                app_bg: rgb(15, 22, 35),
+                muted_fg: rgb(165, 183, 208),
+                accent: rgb(140, 188, 255),
+                marked_bg: rgb(68, 53, 32),
+            },
             ThemeKind::Modern => Theme {
                 panel_bg: rgb(255, 255, 255),
                 panel_fg: rgb(26, 41, 65),
@@ -291,9 +341,9 @@ impl Theme {
 
     /// Ajusta o estilo do egui (diálogos, menus, campos) para combinar com o tema.
     pub fn apply(&self, ctx: &egui::Context, kind: ThemeKind) {
-        MODERN_UI.store(matches!(kind, ThemeKind::Modern | ThemeKind::Native), std::sync::atomic::Ordering::Relaxed);
-        if kind == ThemeKind::Modern {
-            self.apply_modern(ctx);
+        MODERN_UI.store(kind.is_graphical(), std::sync::atomic::Ordering::Relaxed);
+        if kind.is_modern() {
+            self.apply_modern(ctx, kind == ThemeKind::ModernDark);
             return;
         }
         if kind == ThemeKind::Native {
@@ -349,8 +399,8 @@ impl Theme {
         });
     }
 
-    fn apply_modern(&self, ctx: &egui::Context) {
-        let mut v = egui::Visuals::light();
+    fn apply_modern(&self, ctx: &egui::Context, dark: bool) {
+        let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         let radius = egui::CornerRadius::same(6);
         v.window_corner_radius = egui::CornerRadius::same(8);
         v.menu_corner_radius = egui::CornerRadius::same(6);
@@ -358,10 +408,10 @@ impl Theme {
         v.panel_fill = self.app_bg;
         v.override_text_color = Some(self.panel_fg);
         v.extreme_bg_color = self.input_bg;
-        v.window_stroke = egui::Stroke::new(1.0, rgb(205, 216, 230));
+        v.window_stroke = egui::Stroke::new(1.0, if dark { self.border } else { rgb(205, 216, 230) });
         v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(45) };
         v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(40) };
-        v.selection.bg_fill = rgb(210, 228, 255);
+        v.selection.bg_fill = if dark { self.cursor_bg } else { rgb(210, 228, 255) };
         v.selection.stroke = egui::Stroke::new(1.0, self.accent);
         v.hyperlink_color = self.accent;
         let w = &mut v.widgets;
@@ -369,15 +419,15 @@ impl Theme {
             st.corner_radius = radius;
         }
         w.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
-        w.inactive.weak_bg_fill = rgb(239, 244, 250);
-        w.inactive.bg_fill = rgb(222, 225, 230);
-        w.inactive.bg_stroke = egui::Stroke::new(1.0, rgb(204, 208, 214));
-        w.hovered.weak_bg_fill = rgb(222, 234, 253);
-        w.hovered.bg_fill = rgb(222, 234, 253);
+        w.inactive.weak_bg_fill = if dark { self.cursor_inactive_bg } else { rgb(239, 244, 250) };
+        w.inactive.bg_fill = if dark { self.border } else { rgb(222, 225, 230) };
+        w.inactive.bg_stroke = egui::Stroke::new(1.0, if dark { self.border } else { rgb(204, 208, 214) });
+        w.hovered.weak_bg_fill = if dark { rgb(49, 73, 108) } else { rgb(222, 234, 253) };
+        w.hovered.bg_fill = w.hovered.weak_bg_fill;
         w.hovered.bg_stroke = egui::Stroke::new(1.0, self.accent);
-        w.active.weak_bg_fill = rgb(202, 222, 253);
-        w.active.bg_fill = rgb(202, 222, 253);
-        w.open.weak_bg_fill = rgb(222, 234, 253);
+        w.active.weak_bg_fill = if dark { self.cursor_bg } else { rgb(202, 222, 253) };
+        w.active.bg_fill = w.active.weak_bg_fill;
+        w.open.weak_bg_fill = w.hovered.weak_bg_fill;
         ctx.all_styles_mut(|s| {
             s.visuals = v.clone();
             s.spacing.item_spacing = egui::vec2(8.0, 6.0);

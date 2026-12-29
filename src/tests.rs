@@ -257,7 +257,7 @@ fn drag_between_panels() {
     fs::write(left.join("da_esquerda.txt"), "L").unwrap();
     fs::write(right.join("da_direita.txt"), "R").unwrap();
 
-    for theme in [ThemeKind::Native, ThemeKind::Modern, ThemeKind::Classic] {
+    for theme in [ThemeKind::Native, ThemeKind::Modern, ThemeKind::ModernDark, ThemeKind::Classic] {
         let ctx = egui::Context::default();
         let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
         app.set_theme(&ctx, theme);
@@ -537,7 +537,7 @@ fn menu_superior_e_ctrl_x() {
     fs::create_dir_all(&right).unwrap();
     fs::write(left.join("so_aqui.txt"), "x").unwrap();
 
-    for theme in [ThemeKind::Native, ThemeKind::Modern] {
+    for theme in [ThemeKind::Native, ThemeKind::Modern, ThemeKind::ModernDark] {
         let ctx = egui::Context::default();
         let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
         app.set_theme(&ctx, theme);
@@ -579,6 +579,29 @@ fn menu_superior_e_ctrl_x() {
             assert!(app.pending_ctrl_x, "{theme:?}");
             frame(&mut app, vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE), key(egui::Key::D)]);
             assert!(app.panels[0].marked.contains("so_aqui.txt"), "{theme:?}");
+        }
+
+        // O botão do painel inativo deve abrir o diálogo para aquele lado.
+        let mut click_header = |app: &mut App, id: &str, idx: usize| {
+            let pos = ctx.read_response(egui::Id::new((id, idx))).unwrap().rect.center();
+            frame(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(app, vec![egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        };
+        click_header(&mut app, "quick_cd", 1);
+        assert_eq!(app.active, 1, "{theme:?}");
+        assert!(matches!(app.modal, crate::app::Modal::QuickCd { .. }), "{theme:?}");
+        if theme == ThemeKind::Native {
+            app.modal = crate::app::Modal::None;
+            click_header(&mut app, "dir_history", 0);
+            assert_eq!(app.active, 0);
+            assert!(matches!(app.modal, crate::app::Modal::DirHistory { .. }));
+            app.modal = crate::app::Modal::None;
+            click_header(&mut app, "panel_ssh", 1);
+            assert!(matches!(&app.modal, crate::app::Modal::SshConnect(dlg) if dlg.side == 1));
         }
     }
     let _ = fs::remove_dir_all(&base);

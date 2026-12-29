@@ -12,8 +12,36 @@ use std::path::{Path, PathBuf};
 
 pub const SEARCH_ID: &str = "sidebar_search";
 const WHITE: Color32 = Color32::WHITE;
-const BLUE_TINT: Color32 = rgb(228, 238, 255);
-const INK: Color32 = rgb(49, 68, 94);
+struct ModernColors {
+    ink: Color32,
+    tint: Color32,
+    selected: Color32,
+    hover: Color32,
+    disabled: Color32,
+    sidebar: Color32,
+    title: Color32,
+    key: Color32,
+    danger: Color32,
+    danger_bg: Color32,
+}
+
+fn colors(ui: &egui::Ui) -> ModernColors {
+    if ui.visuals().dark_mode {
+        ModernColors {
+            ink: rgb(207, 220, 240), tint: rgb(34, 55, 87), selected: rgb(160, 202, 255),
+            hover: rgb(45, 72, 112), disabled: rgb(107, 126, 152), sidebar: rgb(19, 28, 43),
+            title: rgb(29, 47, 74), key: rgb(34, 55, 87),
+            danger: rgb(255, 154, 161), danger_bg: rgb(77, 36, 48),
+        }
+    } else {
+        ModernColors {
+            ink: rgb(49, 68, 94), tint: rgb(228, 238, 255), selected: rgb(26, 82, 187),
+            hover: rgb(213, 229, 255), disabled: rgb(151, 163, 181), sidebar: rgb(249, 251, 254),
+            title: rgb(241, 246, 255), key: rgb(237, 243, 254),
+            danger: rgb(176, 58, 58), danger_bg: rgb(255, 235, 235),
+        }
+    }
+}
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
@@ -65,10 +93,11 @@ fn tool(ui: &mut egui::Ui, r: Rect, icon: Icon, label: &str, tip: &str, style: S
     let resp = ui.interact(r, ui.id().with(("tool", tip)), if enabled { Sense::click() } else { Sense::hover() });
     let hover = resp.hovered();
     let clear = Color32::TRANSPARENT;
+    let c = colors(ui);
     let (fg, bg) = match style {
-        Style::Plain => (INK, if hover { BLUE_TINT } else { clear }),
-        Style::Muted => (rgb(151, 163, 181), clear),
-        Style::Selected => (rgb(26, 82, 187), if hover { rgb(213, 229, 255) } else { BLUE_TINT }),
+        Style::Plain => (c.ink, if hover { c.tint } else { clear }),
+        Style::Muted => (c.disabled, clear),
+        Style::Selected => (c.selected, if hover { c.hover } else { c.tint }),
         Style::OnNavy => (WHITE, Color32::from_white_alpha(if hover { 45 } else { 21 })),
         Style::Primary => (WHITE, if hover { rgb(50, 120, 255) } else { rgb(35, 103, 231) }),
     };
@@ -109,7 +138,7 @@ impl App {
                 .resizable(true)
                 .default_size(212.)
                 .size_range(184.0..=(full.width() - 560.).min(340.))
-                .frame(egui::Frame::new().fill(rgb(249, 251, 254)).inner_margin(Margin::symmetric(12, 12)))
+                .frame(egui::Frame::new().fill(colors(ui).sidebar).inner_margin(Margin::symmetric(12, 12)))
                 .show(&mut content, |ui| self.draw_sidebar(ui, &mut actions));
         } else {
             ctx.memory_mut(|m| m.surrender_focus(Id::new(SEARCH_ID)));
@@ -164,7 +193,7 @@ impl App {
         let name = if r.width() < 950. { concat!("MRC v", env!("CARGO_PKG_VERSION")) } else { crate::APP_TITLE };
         let brand = p.text(mark + vec2(25., 0.), Align2::LEFT_CENTER, name, FontId::proportional(17.), WHITE);
         let menu = area(brand.right() + 24., r.top() + 12., 410., 30.);
-        let titles = self.draw_menu_titles_gui(ui, menu, (WHITE, rgb(44, 65, 98), WHITE, t.panel_fg));
+        let titles = self.draw_menu_titles_gui(ui, menu, (WHITE, rgb(44, 65, 98), t.dialog_bg, t.panel_fg));
         let mut x = r.right() - 16.;
         let full = x - titles.right() > 355.;
         for (icon, label, w, tip, style, action) in [
@@ -265,7 +294,7 @@ impl App {
         let (search, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
         let id = Id::new(SEARCH_ID);
         let focused = ui.memory(|m| m.has_focus(id));
-        ui.painter().rect_filled(search, 7, WHITE);
+        ui.painter().rect_filled(search, 7, t.panel_bg);
         ui.painter().rect_stroke(search, 7, Stroke::new(1., if focused { t.accent } else { t.border }), StrokeKind::Inside);
         Icon::Search.draw(ui.painter(), search.left_center() + vec2(17., 0.), t.muted_fg);
         let resp = ui.put(
@@ -419,7 +448,8 @@ impl App {
     fn modern_keys(&self, ui: &mut egui::Ui, r: Rect) -> Option<usize> {
         let t = self.theme;
         let p = ui.painter();
-        p.rect_filled(r, 0, WHITE);
+        let c = colors(ui);
+        p.rect_filled(r, 0, t.panel_bg);
         p.hline(r.x_range(), r.top(), Stroke::new(1., t.border));
         let w = (r.width() - 16.) / 10.;
         let mut clicked = None;
@@ -435,22 +465,22 @@ impl App {
             let cell = area(r.left() + 8. + i as f32 * w, r.top() + 5., w - 1., 34.);
             let resp = ui.interact(cell, Id::new(("modern_key", n)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.hovered() {
-                p.rect_filled(cell, 6, BLUE_TINT);
+                p.rect_filled(cell, 6, c.tint);
             }
             if resp.clicked() {
                 clicked = Some(n);
             }
-            let fg = if i == 7 { t.error_bg } else { t.accent };
+            let fg = if i == 7 { c.danger } else { t.accent };
             let compact = w < 90.;
             let font = FontId::proportional(if compact { 11.5 } else { 13.5 });
             let gap = if compact { 3. } else { 7. };
-            let label_w = p.layout_no_wrap(label.to_owned(), font.clone(), INK).size().x;
+            let label_w = p.layout_no_wrap(label.to_owned(), font.clone(), c.ink).size().x;
             let cap = if compact { 23. } else { 28. };
             let start = cell.center().x - (label_w + cap + gap) * 0.5;
             let badge = area(start, cell.center().y - 10., cap, 20.);
-            p.rect_filled(badge, 4, if i == 7 { rgb(255, 235, 235) } else { rgb(237, 243, 254) });
+            p.rect_filled(badge, 4, if i == 7 { c.danger_bg } else { c.key });
             p.text(badge.center(), Align2::CENTER_CENTER, key, FontId::monospace(11.5), fg);
-            p.text(badge.right_center() + vec2(gap, 0.), Align2::LEFT_CENTER, label, font, if i == 7 { fg } else { INK });
+            p.text(badge.right_center() + vec2(gap, 0.), Align2::LEFT_CENTER, label, font, if i == 7 { fg } else { c.ink });
         }
         clicked
     }
@@ -464,7 +494,7 @@ impl App {
         Icon::Terminal.draw(&p, rect.left_center() + vec2(20., 0.), t.accent);
         let mono = FontId::monospace(13.);
         let prompt = tail(&p, &self.prompt(), &mono, rect.width() * 0.4);
-        let pr = p.text(rect.left_center() + vec2(39., 0.), Align2::LEFT_CENTER, prompt, mono.clone(), INK);
+        let pr = p.text(rect.left_center() + vec2(39., 0.), Align2::LEFT_CENTER, prompt, mono.clone(), colors(ui).ink);
         let text = tail(&p, &self.cmdline, &mono, rect.right() - pr.right() - 20.);
         let tr = p.text(pr.right_center() + vec2(4., 0.), Align2::LEFT_CENTER, text, mono, t.cmd_fg);
         let now = ui.input(|i| i.time);
@@ -512,8 +542,9 @@ impl App {
         let title_h = if rect.height() < 340. { 48. } else { 60. };
         let title = area(rect.left(), rect.top(), rect.width(), title_h);
         let border = if active { t.accent } else { t.border };
-        p.rect_filled(rect, 9, WHITE);
-        p.rect_filled(title, egui::CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 }, if active { rgb(241, 246, 255) } else { WHITE });
+        let c = colors(ui);
+        p.rect_filled(rect, 9, t.panel_bg);
+        p.rect_filled(title, egui::CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 }, if active { c.title } else { t.panel_bg });
         divider(&p, title, t.border);
         p.rect_stroke(rect, 9, Stroke::new(if active { 1.5 } else { 1. }, border), StrokeKind::Inside);
         let body = rect.shrink(9.).with_min_y(title.bottom() + 1.);
@@ -529,9 +560,9 @@ impl App {
             _ if panel.is_remote() => Icon::Server,
             _ => Icon::Folder,
         };
-        let tint = if active { t.accent } else { INK };
+        let tint = if active { t.accent } else { c.ink };
         let at = title.left_center() + vec2(28., 0.);
-        p.rect_filled(Rect::from_center_size(at, vec2(32., 32.)), 8, if active { BLUE_TINT } else { t.app_bg });
+        p.rect_filled(Rect::from_center_size(at, vec2(32., 32.)), 8, if active { c.tint } else { t.app_bg });
         icon.draw(&p, at, tint);
         let mut end = title.right() - 12.;
         if !preview {
@@ -547,10 +578,15 @@ impl App {
                 self.active = idx;
                 actions.push(Action::Filter(idx));
             }
+            end -= 32.;
+            if crate::ui::quick_cd_button(ui, idx, area(end, title.center().y - 15., 30., 30.), c.ink) {
+                self.active = idx;
+                actions.push(Action::QuickCd);
+            }
         }
         if active && title.width() > 340. {
             let badge = area(end - 68., title.center().y - 11., 62., 22.);
-            p.rect_filled(badge, 11, BLUE_TINT);
+            p.rect_filled(badge, 11, c.tint);
             p.circle_filled(badge.left_center() + vec2(12., 0.), 3., t.accent);
             p.text(badge.center() + vec2(5., 0.), Align2::CENTER_CENTER, "Ativo", FontId::proportional(12.), t.accent);
             end = badge.left();
@@ -601,7 +637,7 @@ impl App {
             let sorted = panel.sort == sort;
             let fg = if sorted { t.accent } else { t.header_fg };
             if free && hover_pos.is_some_and(|pt| r.contains(pt)) {
-                p.rect_filled(r, 4, BLUE_TINT);
+                p.rect_filled(r, 4, c.tint);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             let at = match sort {
@@ -644,7 +680,7 @@ impl App {
                     } else if hovered {
                         t.app_bg
                     } else {
-                        WHITE
+                        t.panel_bg
                     },
                     t.panel_fg,
                     t.muted_fg,
@@ -690,7 +726,7 @@ impl App {
             }
         }
         if let Some(err) = &panel.error {
-            p.text(list.center(), Align2::CENTER_CENTER, fit(&p, err, &small, list.width()), small.clone(), t.error_bg);
+            p.text(list.center(), Align2::CENTER_CENTER, fit(&p, err, &small, list.width()), small.clone(), c.danger);
         } else if n == 0 {
             p.text(list.center(), Align2::CENTER_CENTER, "Pasta vazia", small.clone(), t.muted_fg);
         }
@@ -845,7 +881,7 @@ fn side_item(ui: &mut egui::Ui, t: &crate::theme::Theme, icon: Icon, name: &str,
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::click());
     let p = ui.painter();
     if selected || resp.hovered() {
-        p.rect_filled(r, 6, if selected { BLUE_TINT } else { t.cursor_inactive_bg });
+        p.rect_filled(r, 6, if selected { colors(ui).tint } else { t.cursor_inactive_bg });
     }
     icon.draw(p, r.left_center() + vec2(18., 0.), if selected { t.accent } else { t.muted_fg });
     let f = FontId::proportional(14.);
@@ -854,7 +890,7 @@ fn side_item(ui: &mut egui::Ui, t: &crate::theme::Theme, icon: Icon, name: &str,
         Align2::LEFT_CENTER,
         fit(p, name, &f, r.width() - 44.),
         f,
-        if selected { t.accent } else { INK },
+        if selected { t.accent } else { colors(ui).ink },
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(sub)
 }

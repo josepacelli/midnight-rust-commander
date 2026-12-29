@@ -368,7 +368,7 @@ impl App {
 
     pub fn apply_font_size(&mut self, ctx: &egui::Context) {
         let fs = self.cfg.font_size.clamp(10.0, 24.0);
-        let modern = matches!(self.cfg.theme, ThemeKind::Modern | ThemeKind::Native);
+        let modern = self.cfg.theme.is_graphical();
         ctx.all_styles_mut(|s| {
             let body = if modern { egui::FontId::proportional(fs) } else { egui::FontId::monospace(fs) };
             s.text_styles.insert(egui::TextStyle::Body, body.clone());

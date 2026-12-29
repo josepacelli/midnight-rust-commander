@@ -142,7 +142,7 @@ function Rows({ items }: { items: { t: string; d: string }[] }) {
 const ASSET_KEYS = ['-arm64.pkg', '-intel.pkg', '_amd64.deb', '_arm64.deb',
   'windows-x64.msi', 'windows-arm64.msi', 'windows-x64.zip', 'windows-arm64.zip']
 
-const macPkg = '~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg'
+const macPkg = '~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg'
 const removeQuarantine = `xattr -d com.apple.quarantine ${macPkg}`
 const openInstaller = `open ${macPkg}`
 

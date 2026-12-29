@@ -258,7 +258,7 @@ impl App {
             p.line_segment([footer.left_top(), footer.right_top()], Stroke::new(1.0, Color32::from_gray(46)));
         }
 
-        // cabeçalho: ponto, pasta, caminho, botão SSH e botão de histórico
+        // cabeçalho: ponto, pasta, caminho, ir para pasta, histórico e SSH
         let cy = header.center().y;
         let dim = Color32::from_gray(150);
         let is_remote = self.panels[idx].is_remote();
@@ -284,15 +284,12 @@ impl App {
                 dim
             },
         );
-        let hist = Rect::from_center_size(pos2(header.right() - 18.0, cy), vec2(16.0, 16.0));
         let hcol = if active { Color32::from_gray(190) } else { dim };
-        p.circle_stroke(hist.center(), 7.0, Stroke::new(1.2, hcol));
-        p.line_segment([hist.center() + vec2(-3.5, 0.0), hist.center() + vec2(3.5, 0.0)], Stroke::new(1.2, hcol));
-        p.line_segment([hist.center() + vec2(1.0, -2.5), hist.center() + vec2(3.5, 0.0)], Stroke::new(1.2, hcol));
-        p.line_segment([hist.center() + vec2(1.0, 2.5), hist.center() + vec2(3.5, 0.0)], Stroke::new(1.2, hcol));
 
         let ssh_w = if is_remote { 54.0 } else { 36.0 };
-        let ssh_btn = Rect::from_center_size(pos2(hist.left() - 8.0 - ssh_w / 2.0, cy), vec2(ssh_w, 18.0));
+        let ssh_btn = Rect::from_center_size(pos2(header.right() - 10.0 - ssh_w / 2.0, cy), vec2(ssh_w, 18.0));
+        let hist = Rect::from_center_size(pos2(ssh_btn.left() - 20., cy), vec2(24., 24.));
+        let go = Rect::from_center_size(pos2(hist.left() - 14., cy), vec2(24., 24.));
         let ssh_bg = if is_remote {
             Color32::from_rgb(24, 96, 82)
         } else {
@@ -322,7 +319,7 @@ impl App {
 
         let path_font = FontId::monospace(13.0);
         let path = self.panels[idx].display_path();
-        let shown = fit(&p, &path, &path_font, ssh_btn.left() - header.left() - 52.0);
+        let shown = fit(&p, &path, &path_font, go.left() - header.left() - 52.0);
         let path_col = if is_remote {
             Color32::from_rgb(130, 232, 204)
         } else if active {
@@ -536,27 +533,33 @@ impl App {
 
         // mouse
         let resp = ui.interact(Rect::from_min_max(rect.min, pos2(content.right(), rect.bottom())), egui::Id::new(("npanel", idx)), Sense::click_and_drag());
-        if !self.modal.is_none() || self.menu.is_some() {
+        let quick_cd = crate::ui::quick_cd_button(ui, idx, go, hcol);
+        let history = ui.interact(hist, egui::Id::new(("dir_history", idx)), Sense::click())
+            .on_hover_text("Histórico de pastas (Alt+H)")
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if history.hovered() || history.has_focus() {
+            p.rect_filled(history.rect, 5., hcol.gamma_multiply(0.15));
+        }
+        let pen = Stroke::new(1.4, hcol);
+        let center = hist.center();
+        p.circle_stroke(center, 7., pen);
+        p.line_segment([center + vec2(0., -4.), center], pen);
+        p.line_segment([center, center + vec2(3., 2.)], pen);
+        let ssh = ui.interact(ssh_btn.expand(3.), egui::Id::new(("panel_ssh", idx)), Sense::click())
+            .on_hover_text(if is_remote { "Desconectar SSH" } else { "Conectar via SSH" })
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if !self.modal.is_none() || self.menu.is_some() || self.job_blocks() {
             return;
         }
-        if resp.clicked() {
-            if let Some(pp) = resp.interact_pointer_pos() {
-                if ssh_btn.expand(3.0).contains(pp) {
-                    self.active = idx;
-                    let act = if self.panels[idx].is_remote() {
-                        Action::SshDisconnect(idx)
-                    } else {
-                        Action::SshConnect(idx)
-                    };
-                    self.run_action(&ui.ctx().clone(), act);
-                    return;
-                }
-                if hist.expand(4.0).contains(pp) {
-                    self.active = idx;
-                    self.run_action(&ui.ctx().clone(), Action::DirHistory);
-                    return;
-                }
-            }
+        if quick_cd || history.clicked() {
+            self.active = idx;
+            self.run_action(ui.ctx(), if quick_cd { Action::QuickCd } else { Action::DirHistory });
+            return;
+        }
+        if ssh.clicked() {
+            self.active = idx;
+            self.run_action(ui.ctx(), if is_remote { Action::SshDisconnect(idx) } else { Action::SshConnect(idx) });
+            return;
         }
         if resp.hovered() {
             let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);

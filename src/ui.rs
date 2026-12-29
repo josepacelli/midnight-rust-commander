@@ -22,6 +22,23 @@ macro_rules! cmd {
 }
 pub(crate) use cmd;
 
+pub fn quick_cd_button(ui: &mut egui::Ui, idx: usize, rect: Rect, color: Color32) -> bool {
+    let response = ui.interact(rect, egui::Id::new(("quick_cd", idx)), Sense::click())
+        .on_hover_text(concat!("Ir para pasta (", cmd!("G"), ")"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    if response.hovered() || response.has_focus() {
+        p.rect_filled(rect, 5., color.gamma_multiply(0.15));
+    }
+    let at = |x, y| rect.center() + vec2(x, y);
+    let pen = Stroke::new(1.5, color);
+    p.add(egui::Shape::line(vec![at(0., 6.), at(-8., 6.), at(-8., -6.), at(-2., -6.),
+        at(0., -4.), at(7., -4.), at(7., -2.)], pen));
+    p.line_segment([at(-2., 3.), at(8., 3.)], pen);
+    p.add(egui::Shape::line(vec![at(5., 0.), at(8., 3.), at(5., 6.)], pen));
+    response.clicked()
+}
+
 pub struct Metrics {
     pub font: FontId,
     pub cw: f32,
@@ -138,10 +155,11 @@ impl App {
                 chk("Mostrar arquivos ocultos", "Ctrl+H", Action::ToggleHidden, self.cfg.show_hidden),
                 MenuItem::Sep,
                 chk("Interface nativa escura", "", Action::SetTheme(ThemeKind::Native), self.cfg.theme == ThemeKind::Native),
-                chk("Interface moderna (gráfica)", "", Action::SetTheme(ThemeKind::Modern), self.cfg.theme == ThemeKind::Modern),
+                chk(ThemeKind::Modern.label(), "", Action::SetTheme(ThemeKind::Modern), self.cfg.theme == ThemeKind::Modern),
+                chk(ThemeKind::ModernDark.label(), "", Action::SetTheme(ThemeKind::ModernDark), self.cfg.theme == ThemeKind::ModernDark),
                 chk("Tema clássico (azul)", "", Action::SetTheme(ThemeKind::Classic), self.cfg.theme == ThemeKind::Classic),
-                chk("Tema escuro moderno", "", Action::SetTheme(ThemeKind::Dark), self.cfg.theme == ThemeKind::Dark),
-                chk("Tema claro moderno", "", Action::SetTheme(ThemeKind::Light), self.cfg.theme == ThemeKind::Light),
+                chk("Clássico escuro", "", Action::SetTheme(ThemeKind::Dark), self.cfg.theme == ThemeKind::Dark),
+                chk("Clássico claro", "", Action::SetTheme(ThemeKind::Light), self.cfg.theme == ThemeKind::Light),
                 MenuItem::Sep,
                 it("Salvar configuração", "", Action::SaveSetup),
                 it("Ajuda", "F1", Action::Help),
@@ -154,7 +172,7 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub fn draw_main(&mut self, ui: &mut egui::Ui) {
-        if self.cfg.theme == ThemeKind::Modern && matches!(self.screen, Screen::Panels | Screen::Output) {
+        if self.cfg.theme.is_modern() && matches!(self.screen, Screen::Panels | Screen::Output) {
             self.draw_main_modern(ui);
             return;
         }
@@ -218,7 +236,7 @@ impl App {
             if now > until {
                 self.flash = None;
             } else {
-                let modern = matches!(self.cfg.theme, ThemeKind::Modern | ThemeKind::Native);
+                let modern = self.cfg.theme.is_graphical();
                 let font = if modern { FontId::proportional(14.0) } else { mt.font.clone() };
                 let w = (msg.chars().count() as f32 + 4.0) * mt.cw;
                 let r = Rect::from_center_size(at, vec2(w, rh * 1.8));
@@ -274,7 +292,7 @@ impl App {
     }
 
     pub fn menu_title_x(&self, mt: &Metrics, rect: Rect, idx: usize) -> f32 {
-        if matches!(self.cfg.theme, ThemeKind::Native | ThemeKind::Modern) {
+        if self.cfg.theme.is_graphical() {
             return self.menu_x[idx];
         }
         let mut x = rect.left() + mt.cw * 2.0;
@@ -426,7 +444,7 @@ impl App {
     }
 
     pub fn draw_dropdown(&mut self, ctx: &egui::Context, mt: &Metrics, menubar: Rect) {
-        if matches!(self.cfg.theme, ThemeKind::Native | ThemeKind::Modern) {
+        if self.cfg.theme.is_graphical() {
             self.draw_dropdown_gui(ctx, menubar);
             return;
         }

@@ -188,6 +188,8 @@ mod tests {
         assert_eq!(cfg.font_size, 17.0);
         cfg.theme = ThemeKind::Native;
         assert_eq!(load(&serde_json::to_string(&cfg).unwrap()).theme, ThemeKind::Native);
+        cfg.theme = ThemeKind::ModernDark;
+        assert_eq!(load(&serde_json::to_string(&cfg).unwrap()).theme, ThemeKind::ModernDark);
         assert_eq!(load(r#"{"theme":"Classic","ui_version":3}"#).theme, ThemeKind::Classic);
     }
 }
