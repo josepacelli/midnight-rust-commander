@@ -70,7 +70,7 @@ const en: typeof pt = {
     linux: 'Linux',
     linuxD: '.deb package for amd64 and arm64. Install with sudo apt install ./file.deb.',
     windows: 'Windows',
-    windowsD: '.zip with the .exe for x64 and arm64. Extract and run. The .exe is not signed: if SmartScreen warns, click More info → Run anyway.',
+    windowsD: 'Run the .msi installer or extract the portable .zip. Both include 7-Zip for RAR files. The packages are unsigned.',
     source: 'Build from source',
     sourceD: 'Install Rust from rustup.rs. On Linux, install the windowing libraries first (libxkbcommon, wayland, gtk3).',
     args: 'To open straight into two folders:',

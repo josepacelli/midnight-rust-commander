@@ -48,6 +48,10 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$RELEASE_BIN" "$APP_BUNDLE/Contents/MacOS/$BIN_NAME"
 chmod 755 "$APP_BUNDLE/Contents/MacOS/$BIN_NAME"
+bash "$SCRIPT_DIR/../7zip.sh" "mac-$(uname -m)" "$STAGE/7zip"
+install -m 755 "$STAGE/7zip/7zz" "$APP_BUNDLE/Contents/MacOS/7zz"
+cp "$STAGE/7zip/7zip-license.txt" "$APP_BUNDLE/Contents/Resources/"
+codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/7zz"
 cp "$ICNS_FILE" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 

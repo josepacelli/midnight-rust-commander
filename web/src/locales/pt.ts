@@ -68,7 +68,7 @@ export default {
     linux: 'Linux',
     linuxD: 'Pacote .deb para amd64 e arm64. Instale com sudo apt install ./arquivo.deb.',
     windows: 'Windows',
-    windowsD: '.zip com o .exe para x64 e arm64. Extraia e execute. O .exe não é assinado: se o SmartScreen avisar, clique em Mais informações → Executar assim mesmo.',
+    windowsD: 'Use o instalador .msi ou extraia o .zip portátil. Ambos incluem o 7-Zip para abrir RAR. Os pacotes não têm assinatura digital.',
     source: 'Compilar do código-fonte',
     sourceD: 'Instale o Rust em rustup.rs. No Linux, instale antes as bibliotecas de janela (libxkbcommon, wayland, gtk3).',
     args: 'Para abrir já em duas pastas:',

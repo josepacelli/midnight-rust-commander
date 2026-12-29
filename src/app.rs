@@ -1,5 +1,6 @@
 //! Estado principal do aplicativo, teclado e ações.
 
+use crate::archive::{self, VIEW_MAX};
 use crate::config::{Config, UserMenuItem};
 use crate::fsutil::{self, Entry};
 use crate::jobs::{self, CmdJob, FindJob, Job, OpKind, Overwrite};
@@ -421,6 +422,16 @@ impl App {
 
     pub fn run_action(&mut self, ctx: &egui::Context, a: Action) {
         self.menu = None;
+        let writes = matches!(
+            a,
+            Action::Edit | Action::Move | Action::Mkdir | Action::NewFile | Action::Delete | Action::RenameHere
+                | Action::Chmod | Action::Symlink | Action::Duplicate | Action::Compress | Action::Extract
+                | Action::OpenDefault | Action::Reveal | Action::DirSizes
+        );
+        if writes && self.panels[self.active].archive.is_some() {
+            self.read_only_message();
+            return;
+        }
         match a {
             Action::Drive(side, c) => {
                 self.active = side;
@@ -443,7 +454,18 @@ impl App {
                 let other = self.other();
                 let src_ssh = self.panels[self.active].ssh.clone();
                 let dst_ssh = self.panels[other].ssh.clone();
-                let dest = self.panels[other].path.to_string_lossy().to_string();
+                let from_archive = self.panels[self.active].archive.is_some();
+                if self.panels[other].archive.is_some() && !from_archive {
+                    self.read_only_message();
+                    return;
+                }
+                if from_archive && dst_ssh.is_some() {
+                    self.message("Somente leitura", "Extraia primeiro para uma pasta local e depois envie ao servidor.", true);
+                    return;
+                }
+                // de um compactado para outro: sugere a pasta real
+                let dest = if from_archive { self.panels[other].real_dir() } else { self.panels[other].path.clone() };
+                let dest = dest.to_string_lossy().to_string();
                 let kind = if a == Action::Copy { OpKind::Copy } else { OpKind::Move };
                 let mode = if self.cfg.confirm_overwrite { Overwrite::Ask } else { Overwrite::All };
                 self.open_modal(Modal::CopyMove { kind, items, src_ssh, dest, dst_ssh, mode });
@@ -527,7 +549,7 @@ impl App {
             Action::QuickCd => self.open_modal(Modal::QuickCd { path: String::new() }),
             Action::Hotlist => self.open_modal(Modal::Hotlist { sel: 0 }),
             Action::AddHotlist => {
-                let p = self.panels[self.active].path.clone();
+                let p = self.panels[self.active].real_dir();
                 if !self.cfg.hotlist.contains(&p) {
                     self.cfg.hotlist.push(p.clone());
                 }
@@ -575,7 +597,7 @@ impl App {
             }
             Action::DirSizes => self.start_dir_sizes(ctx),
             Action::OpenTerminal => {
-                let p = self.panels[self.active].path.clone();
+                let p = self.panels[self.active].real_dir();
                 if let Err(e) = fsutil::open_terminal(&p) {
                     self.message("Erro", format!("Não foi possível abrir o terminal: {e}"), true);
                 }
@@ -734,7 +756,7 @@ impl App {
     pub fn store_panel_config(&mut self) {
         for (i, pc) in [&mut self.cfg.left, &mut self.cfg.right].into_iter().enumerate() {
             let p = &self.panels[i];
-            pc.path = Some(if p.is_remote() { p.local_fallback.clone() } else { p.path.clone() });
+            pc.path = Some(if p.is_remote() { p.local_fallback.clone() } else { p.real_dir() });
             pc.sort = p.sort;
             pc.reverse = p.reverse;
             pc.mode = p.mode;
@@ -745,6 +767,10 @@ impl App {
         let Some(e) = self.panels[self.active].current().cloned() else { return };
         if e.is_dir {
             self.enter(&e);
+            return;
+        }
+        if self.panels[self.active].archive.is_some() {
+            self.view_archived(&e.path);
             return;
         }
         if let Some(sess) = self.panels[self.active].ssh.clone() {
@@ -769,6 +795,25 @@ impl App {
         }
     }
 
+    pub fn read_only_message(&mut self) {
+        self.message("Somente leitura", "Arquivos compactados são somente leitura. Para alterar algo, copie (F5) para uma pasta local.", true);
+    }
+
+    /// F3/Enter num membro do ZIP/RAR aberto no painel ativo.
+    pub fn view_archived(&mut self, path: &Path) {
+        let Some(arc) = self.panels[self.active].archive.clone() else { return };
+        let inner = arc.inner(path).unwrap_or_default();
+        let size = arc.members.get(&inner).map_or(0, |m| m.size);
+        match arc.read_head(&inner, VIEW_MAX) {
+            Ok(bytes) => {
+                let truncated = size > bytes.len() as u64;
+                let v = Viewer::from_bytes(path.to_path_buf(), bytes, size, truncated);
+                self.screen = Screen::Viewer(Box::new(v));
+            }
+            Err(e) => self.message("Erro", format!("Não foi possível ler {}:\n{e}", path.display()), true),
+        }
+    }
+
     fn do_edit(&mut self) {
         let Some(e) = self.panels[self.active].current().cloned() else { return };
         if e.is_dir {
@@ -784,6 +829,10 @@ impl App {
     }
 
     pub fn edit_path_with_ssh(&mut self, path: PathBuf, ssh: Option<Arc<crate::ssh::SshSession>>, exists_hint: bool) {
+        if ssh.is_none() && archive::is_inside(&path) {
+            self.read_only_message();
+            return;
+        }
         if let Some(sess) = ssh {
             let text = if exists_hint {
                 match sess.read_file(&path, 20 * 1024 * 1024) {
@@ -869,8 +918,13 @@ impl App {
         if e.is_dir {
             let target = e.path.clone();
             self.act().chdir(target);
-        } else if self.panels[self.active].is_remote() {
+        } else if self.panels[self.active].is_remote() || self.panels[self.active].archive.is_some() {
             self.do_view();
+        } else if archive::is_archive_name(&e.path) {
+            if !self.act().chdir(e.path.clone()) {
+                let err = self.act().error.take().unwrap_or_default();
+                self.message("Arquivo compactado", err, true);
+            }
         } else if let Err(err) = fsutil::open_default(&e.path) {
             self.message("Erro", format!("Não foi possível abrir: {err}"), true);
         }
@@ -901,6 +955,26 @@ impl App {
         if self.job_busy() {
             return;
         }
+        let from_archive = self.panels[self.active].archive.clone().filter(|a| items.iter().all(|i| i.starts_with(&a.file)));
+        if from_archive.is_some() && (kind == OpKind::Move || dst_ssh.is_some()) {
+            self.read_only_message();
+            return;
+        }
+        if dst_ssh.is_none() {
+            let d = expand_tilde(dest.trim());
+            let d = crate::panel::normalize(&self.panels[self.active].real_dir().join(d));
+            let open_archive = self.panels.iter().any(|p| p.archive.as_ref().is_some_and(|a| a.file == d));
+            if archive::is_inside(&d) || open_archive {
+                self.read_only_message();
+                return;
+            }
+            if let Some(arc) = from_archive {
+                self.job = Some(jobs::start_archive_copy(arc, items, d, mode, ctx.clone()));
+                self.job_from = Some(self.active);
+                self.job_bg = false;
+                return;
+            }
+        }
         if src_ssh.is_some() || dst_ssh.is_some() {
             self.job = Some(jobs::start_scp_transfer(kind, items, src_ssh, dest.trim().to_string(), dst_ssh, ctx.clone()));
             self.job_from = Some(self.active);
@@ -918,6 +992,10 @@ impl App {
 
     pub fn start_delete(&mut self, ctx: &egui::Context, items: Vec<PathBuf>, to_trash: bool) {
         if self.job_busy() {
+            return;
+        }
+        if self.panels[self.active].archive.is_some() {
+            self.read_only_message();
             return;
         }
         if let Some(sess) = self.panels[self.active].ssh.clone() {
@@ -1263,6 +1341,11 @@ impl App {
         }
         if cmd == "exit" {
             self.run_action(ctx, Action::Quit);
+            return;
+        }
+        if self.panels[self.active].archive.is_some() {
+            // %f e %s apontariam para arquivos reais de mesmo nome
+            self.message("Somente leitura", "Saia do arquivo compactado (cd ..) para executar comandos.", true);
             return;
         }
         let dir = self.panels[self.active].path.clone();

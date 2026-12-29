@@ -193,7 +193,7 @@ impl App {
     /// Para onde iria um arrasto solto em `pos`: (painel, pasta destino, sobre uma pasta?).
     fn drop_target(&self, pos: Pos2, from: Option<usize>, items: &[PathBuf]) -> Option<(usize, PathBuf, Option<usize>)> {
         let target = (0..2).find(|&k| self.geom[k].rect.contains(pos))?;
-        if matches!(self.panels[target].mode, ListMode::Info | ListMode::QuickView) {
+        if matches!(self.panels[target].mode, ListMode::Info | ListMode::QuickView) || self.panels[target].archive.is_some() {
             return None;
         }
         let mut dest = self.panels[target].path.clone();
@@ -223,7 +223,9 @@ impl App {
     }
 
     fn drop_kind(&self, from: Option<usize>, target: usize, mods: egui::Modifiers) -> OpKind {
-        if from == Some(target) {
+        if from.is_some_and(|f| self.panels[f].archive.is_some()) {
+            OpKind::Copy
+        } else if from == Some(target) {
             if mods.alt { OpKind::Copy } else { OpKind::Move }
         } else if mods.shift || mods.command {
             OpKind::Move
@@ -304,6 +306,10 @@ impl App {
         if !dropped.is_empty() && self.modal.is_none() {
             let pos = ctx.input(|i| i.pointer.latest_pos());
             let target = pos.and_then(|p| (0..2).find(|&k| self.geom[k].rect.contains(p))).unwrap_or(self.active);
+            if self.panels[target].archive.is_some() {
+                self.read_only_message();
+                return;
+            }
             let mut dest = self.panels[target].path.clone();
             if let Some(i) = pos.and_then(|p| self.hit_row(target, p)) {
                 let e = &self.panels[target].entries[i];

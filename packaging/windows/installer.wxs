@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Midnight Rust Commander" Manufacturer="Jose Pacelli"
+           Language="1033" Version="$(var.Version)" UpgradeCode="B7B982EA-411A-4C51-B70F-606510D5D50A">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="Uma versão mais recente já está instalada." />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Midnight Rust Commander">
+          <Component Id="Application" Guid="237A6216-2DC5-4C04-A9AB-AB763C7D65BA" Win64="yes">
+            <File Id="MainExe" Source="midnight-rust-commander.exe" KeyPath="yes">
+              <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Midnight Rust Commander"
+                        WorkingDirectory="INSTALLDIR" Advertise="yes" />
+            </File>
+            <File Id="SevenZip" Source="7z.exe" />
+            <File Id="SevenZipDll" Source="7z.dll" />
+            <File Id="SevenZipLicense" Source="7zip-license.txt" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Main" Title="Midnight Rust Commander" Level="1">
+      <ComponentRef Id="Application" />
+    </Feature>
+  </Product>
+</Wix>

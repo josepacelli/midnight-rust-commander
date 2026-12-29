@@ -10,6 +10,10 @@ link="$volume/usr/local/bin/midnight-rust-commander"
 target="/Applications/Midnight Rust Commander.app/Contents/MacOS/midnight-rust-commander"
 
 test -x "$stage/expanded/component.pkg/Payload${target#/Applications}"
+app="$stage/expanded/component.pkg/Payload/Midnight Rust Commander.app"
+test -s "$app/Contents/Resources/7zip-license.txt"
+"$app/Contents/MacOS/7zz" i | grep -i 'Rar5' >/dev/null
+codesign --verify --deep --strict "$app"
 for install in 1 2; do
     "$script" "$1" /Applications "$volume"
     test "$(readlink "$link")" = "$target"

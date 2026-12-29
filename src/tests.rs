@@ -36,6 +36,61 @@ fn glob_patterns() {
 }
 
 #[test]
+#[cfg(unix)]
+fn cancelar_scp_interrompe_item_e_preserva_origem() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+    let base = tmp("scp-cancel");
+    // Isola o PATH dos demais testes e simula o processo filho do scp.
+    if std::env::var_os("MRC_TEST_SCP_CANCEL").is_none() {
+        for (bin, script) in [("ssh", "echo 1"), ("scp", "touch \"$MRC_TEST_SCP_CANCEL/iniciado\"; sleep 5; touch \"$MRC_TEST_SCP_CANCEL/fim\"")] {
+            let path = base.join(bin);
+            fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::cancelar_scp_interrompe_item_e_preserva_origem"])
+            .env("PATH", format!("{}:/usr/bin:/bin", base.display()))
+            .env("MRC_TEST_SCP_CANCEL", &base).status().unwrap();
+        fs::remove_dir_all(base).unwrap();
+        assert!(status.success());
+        return;
+    }
+    let marker = PathBuf::from(std::env::var_os("MRC_TEST_SCP_CANCEL").unwrap());
+    let src = base.join("origem");
+    fs::write(&src, b"dados").unwrap();
+    let profile = crate::ssh::SshProfile { host: "teste.invalid".into(), ..Default::default() };
+    let session = std::sync::Arc::new(crate::ssh::SshSession::new(profile, None));
+    let job = jobs::start_scp_transfer(OpKind::Move, vec![src.clone()], None, "/destino".into(), Some(session), egui::Context::default());
+    let start = Instant::now();
+    while !marker.join("iniciado").exists() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let start = Instant::now();
+    job.cancel.store(true, Ordering::Relaxed);
+    assert!(wait(&job).is_empty());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(fs::read(src).unwrap(), b"dados");
+    assert!(!marker.join("fim").exists());
+    assert_eq!(job.progress.lock().unwrap().done_files, 0);
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn scp_conta_conteudo_das_pastas() {
+    let base = tmp("scp-size");
+    fs::create_dir_all(base.join("sub/vazia")).unwrap();
+    fs::write(base.join("a"), b"123").unwrap();
+    fs::write(base.join("sub/b"), b"45678").unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    assert_eq!(jobs::scp_size(&base, &cancel), 8);
+    assert_eq!(jobs::scp_size(&base.join("sub/vazia"), &cancel), 0);
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn copy_move_delete() {
     let base = tmp("ops");
     let src = base.join("src");
@@ -690,4 +745,184 @@ fn compactar_seleciona_nome_sem_extensao() {
     let Modal::Compress { name, .. } = &app.modal else { panic!("sem diálogo") };
     assert_eq!(name, "novo.zip");
     let _ = fs::remove_dir_all(&base);
+}
+
+fn write_zip(path: &std::path::Path, files: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let mut zw = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, data) in files {
+        zw.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.write_all(data).unwrap();
+    }
+    zw.add_symlink("atalho", "/etc", zip::write::SimpleFileOptions::default()).unwrap();
+    zw.finish().unwrap();
+}
+
+#[test]
+fn nomes_de_membros_inseguros_sao_recusados() {
+    use crate::archive::safe_name;
+    assert_eq!(safe_name("./a//b/"), Some("a/b".into()));
+    for bad in ["../x", "a/../../x", "/etc/passwd", "a\\..\\x", "", "a\0b"] {
+        assert_eq!(safe_name(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn zip_navega_como_pasta_e_volta_para_o_arquivo() {
+    let base = tmp("zip-nav");
+    let zip = base.join("pacote.zip");
+    write_zip(&zip, &[("docs/sub/a.txt", b"ola"), ("b.txt", b"b"), ("../fora.txt", b"x")]);
+    let mut p = Panel::new(base.clone());
+    assert!(p.chdir(zip.clone()));
+    let names = |p: &Panel| p.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&p), ["..", "docs", "atalho", "b.txt"]);
+    assert_eq!(p.real_dir(), base);
+    p.select_name("docs");
+    let docs = p.current().unwrap().path.clone();
+    assert!(p.chdir(docs));
+    assert!(p.chdir("sub".into()));
+    assert_eq!(p.path, zip.join("docs/sub"));
+    assert_eq!(names(&p), ["..", "a.txt"]);
+    p.go_parent();
+    assert_eq!(p.current().unwrap().name, "sub");
+    p.go_parent();
+    p.go_parent();
+    assert!(p.archive.is_none());
+    assert_eq!(p.path, base);
+    assert_eq!(p.current().unwrap().name, "pacote.zip");
+    // apagado por fora: o painel volta para a pasta real
+    assert!(p.chdir(zip.join("docs")));
+    fs::remove_file(&zip).unwrap();
+    p.reload();
+    assert!(p.archive.is_none() && p.error.is_some());
+    assert_eq!(p.path, base);
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn zip_extrai_so_o_selecionado_sem_sair_do_destino() {
+    use std::sync::Arc;
+    let base = tmp("zip-copia");
+    let zip = base.join("p.zip");
+    write_zip(&zip, &[("docs/sub/a.txt", b"ola"), ("outro.txt", b"nao")]);
+    let arc = Arc::new(crate::archive::Archive::open(&zip).unwrap());
+    let out = base.join("out");
+    fs::create_dir(&out).unwrap();
+    let ctx = egui::Context::default();
+    let copy = |item: &str, mode| {
+        let job = jobs::start_archive_copy(arc.clone(), vec![zip.join(item)], out.clone(), mode, ctx.clone());
+        wait(&job)
+    };
+    assert!(copy("docs", Overwrite::Ask).is_empty());
+    assert_eq!(fs::read(out.join("docs/sub/a.txt")).unwrap(), b"ola");
+    assert!(!out.join("outro.txt").exists());
+
+    fs::write(out.join("docs/sub/a.txt"), "meu").unwrap();
+    assert!(copy("docs", Overwrite::Skip).is_empty());
+    assert_eq!(fs::read(out.join("docs/sub/a.txt")).unwrap(), b"meu");
+    assert!(copy("docs", Overwrite::All).is_empty());
+    assert_eq!(fs::read(out.join("docs/sub/a.txt")).unwrap(), b"ola");
+
+    // links: os do arquivo não são criados e os do destino não são seguidos
+    assert_eq!(copy("atalho", Overwrite::All).len(), 1);
+    assert!(fs::symlink_metadata(out.join("atalho")).is_err());
+    #[cfg(unix)]
+    {
+        let fora = base.join("fora");
+        fs::create_dir(&fora).unwrap();
+        fs::remove_dir_all(out.join("docs")).unwrap();
+        std::os::unix::fs::symlink(&fora, out.join("docs")).unwrap();
+        assert!(!copy("docs", Overwrite::All).is_empty());
+        assert_eq!(fs::read_dir(&fora).unwrap().count(), 0);
+    }
+    assert!(fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn zip_aberto_e_somente_leitura_no_app() {
+    use crate::app::{Action, App, Modal, Screen};
+    let base = tmp("zip-app");
+    let zip = base.join("p.zip");
+    write_zip(&zip, &[("a.txt", b"conteudo")]);
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+    app.panels = [Panel::new(base.clone()), Panel::new(base.clone())];
+    app.panels[0].select_name("p.zip");
+    app.enter_current();
+    assert_eq!(app.panels[0].path, zip);
+    app.panels[0].select_name("a.txt");
+    app.enter_current();
+    let Screen::Viewer(v) = &app.screen else { panic!("Enter deve visualizar") };
+    assert_eq!(v.data, b"conteudo");
+    app.screen = Screen::Panels;
+    for a in [Action::Delete, Action::Move, Action::Edit, Action::Mkdir, Action::RenameHere] {
+        app.modal = Modal::None;
+        app.run_action(&ctx, a);
+        assert!(matches!(app.modal, Modal::Message { error: true, .. }), "{a:?}");
+    }
+    // destino dentro do próprio arquivo é recusado
+    app.modal = Modal::None;
+    let item = vec![zip.join("a.txt")];
+    app.start_copy_move(&ctx, OpKind::Copy, item, zip.join("x").to_string_lossy().into(), Overwrite::All);
+    assert!(app.job.is_none() && matches!(app.modal, Modal::Message { .. }));
+    // com o ZIP no outro painel, nada local é copiado para "dentro" dele
+    app.modal = Modal::None;
+    app.active = 1;
+    app.panels[1].select_name("p.zip");
+    app.run_action(&ctx, Action::Copy);
+    assert!(matches!(app.modal, Modal::Message { .. }));
+    app.store_panel_config();
+    assert_eq!(app.cfg.left.path.as_deref(), Some(base.as_path()));
+    let results = app.panels[0].archive.as_ref().unwrap().find(&zip, "*.txt", false, false);
+    assert_eq!(results.state.lock().unwrap().results, [zip.join("a.txt")]);
+    fs::remove_dir_all(base).unwrap();
+}
+
+/// RAR5 mínimo, sem compressão (não há compactador RAR livre para gerar o teste).
+fn rar5(name: &str, data: &[u8]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        !data.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1))))
+    }
+    fn block(body: &[u8]) -> Vec<u8> {
+        let mut h = vec![body.len() as u8];
+        h.extend(body);
+        [crc32(&h).to_le_bytes().to_vec(), h].concat()
+    }
+    let mut file = vec![2, 2, data.len() as u8, 4, data.len() as u8, 0];
+    file.extend(crc32(data).to_le_bytes());
+    file.extend([0, 1, name.len() as u8]);
+    file.extend(name.as_bytes());
+    [b"Rar!\x1a\x07\x01\x00".to_vec(), block(&[1, 0, 0]), block(&file), data.to_vec(), block(&[5, 0, 0])].concat()
+}
+
+#[test]
+fn rar_lista_le_e_extrai_com_ferramenta_externa() {
+    let base = tmp("rar");
+    let rar = base.join("p.rar");
+    fs::write(&rar, rar5("pasta/ação.txt", b"conteudo rar")).unwrap();
+    let arc = match crate::archive::Archive::open(&rar) {
+        Ok(a) => std::sync::Arc::new(a),
+        Err(e) if e.contains("instale") => return, // máquina sem unrar/7-Zip
+        Err(e) => panic!("{e}"),
+    };
+    assert!(arc.is_dir("pasta"));
+    assert_eq!(arc.read_head("pasta/ação.txt", 100).unwrap(), b"conteudo rar");
+    assert_eq!(arc.read_head("pasta/ação.txt", 4).unwrap(), b"cont");
+    let job = jobs::start_archive_copy(arc, vec![rar.join("pasta")], base.join("copia"), Overwrite::All, egui::Context::default());
+    assert!(wait(&job).is_empty());
+    assert_eq!(fs::read(base.join("copia/ação.txt")).unwrap(), b"conteudo rar");
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn listagens_externas_de_rar() {
+    let unrar = "Archive: x.rar\n\n        Name: d/a b.txt\n        Type: File\n        Size: 7\n       mtime: 2024-01-02 03:04:05,000000000\n\n        Name: l\n        Type: Unix symbolic link\n";
+    let v = crate::archive::parse_unrar(unrar);
+    assert_eq!((v[0].0.as_str(), v[0].1.size, v[0].1.is_link, v[0].1.modified.is_some()), ("d/a b.txt", 7, false, true));
+    assert!(v[1].1.is_link);
+    let seven = "Path = x.rar\nType = Rar5\n\n----------\nPath = d\nFolder = +\nSize = 0\n\nPath = d/a\nFolder = -\nSize = 3\nSymbolic Link = \n";
+    let v = crate::archive::parse_7z(seven);
+    assert_eq!(v.len(), 2);
+    assert!(v[0].1.is_dir && !v[1].1.is_link && v[1].1.size == 3);
 }

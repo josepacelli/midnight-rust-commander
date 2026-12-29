@@ -1,5 +1,6 @@
 //! Estado de um painel de arquivos: pasta, lista, cursor, marcação, ordenação.
 
+use crate::archive::{self, Archive};
 use crate::fsutil::{self, Entry};
 use crate::ssh::{self, SshSession};
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,8 @@ pub struct Panel {
     pub space: Option<(u64, u64)>,
     pub ssh: Option<Arc<SshSession>>,
     pub local_fallback: PathBuf,
+    /// ZIP/RAR aberto como pasta; `path` fica sendo "arquivo.zip/subpasta".
+    pub archive: Option<Arc<Archive>>,
 }
 
 impl Panel {
@@ -91,6 +94,7 @@ impl Panel {
             space: None,
             ssh: None,
             local_fallback: path,
+            archive: None,
         };
         p.reload();
         p
@@ -98,6 +102,14 @@ impl Panel {
 
     pub fn is_remote(&self) -> bool {
         self.ssh.is_some()
+    }
+
+    /// Pasta real do disco (a do arquivo compactado, quando dentro de um).
+    pub fn real_dir(&self) -> PathBuf {
+        match &self.archive {
+            Some(a) => a.file.parent().map(Path::to_path_buf).unwrap_or_else(|| a.file.clone()),
+            None => self.path.clone(),
+        }
     }
 
     pub fn display_path(&self) -> String {
@@ -110,8 +122,9 @@ impl Panel {
 
     pub fn activate_ssh(&mut self, sess: Arc<SshSession>, canon: String, raw_entries: Vec<Entry>, space: Option<(u64, u64)>) {
         if self.ssh.is_none() {
-            self.local_fallback = self.path.clone();
+            self.local_fallback = self.real_dir();
         }
+        self.archive = None;
         self.ssh = Some(sess);
         let p = PathBuf::from(&canon);
         self.path = p.clone();
@@ -163,6 +176,32 @@ impl Panel {
                     self.cursor = 0;
                 }
             }
+            return;
+        }
+        if let Some(mut arc) = self.archive.clone() {
+            if arc.is_stale() {
+                match Archive::open(&arc.file) {
+                    Ok(new) => arc = Arc::new(new),
+                    Err(e) => {
+                        // o arquivo sumiu ou deixou de ser válido: volta para a pasta real
+                        self.path = self.real_dir();
+                        self.archive = None;
+                        self.marked.clear();
+                        self.load(None);
+                        self.error = Some(e);
+                        return;
+                    }
+                }
+                self.archive = Some(arc.clone());
+            }
+            let mut inner = arc.inner(&self.path).unwrap_or_default();
+            if !arc.is_dir(&inner) {
+                inner.clear();
+                self.path = arc.file.clone();
+            }
+            self.error = None;
+            self.space = fsutil::disk_space(&self.real_dir());
+            self.apply_loaded_list(arc.list(&inner), select);
             return;
         }
         let list = match fsutil::read_dir(&self.path) {
@@ -314,17 +353,25 @@ impl Panel {
         let path = if cfg!(windows) && s.len() == 2 && s.ends_with(':') { PathBuf::from(format!("{s}\\")) } else { path };
         let path = if path.is_absolute() { path } else { self.path.join(path) };
         let path = normalize(&path);
-        if !path.is_dir() {
-            self.error = Some(format!("Não é uma pasta: {}", path.display()));
-            return false;
-        }
-        if let Err(e) = std::fs::read_dir(&path) {
-            self.error = Some(format!("Sem acesso a {}: {}", path.display(), e));
-            return false;
-        }
+        let archive = if path.is_dir() {
+            if let Err(e) = std::fs::read_dir(&path) {
+                self.error = Some(format!("Sem acesso a {}: {}", path.display(), e));
+                return false;
+            }
+            None
+        } else {
+            match self.open_archive(&path) {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    self.error = Some(e);
+                    return false;
+                }
+            }
+        };
         let came_from = self.path.file_name().map(|n| n.to_string_lossy().to_string());
         let going_up = self.path.starts_with(&path) && path != self.path;
         self.path = path.clone();
+        self.archive = archive;
         self.marked.clear();
         self.top = 0;
         self.quick_search = None;
@@ -340,6 +387,16 @@ impl Panel {
         }
         self.hist_pos = self.history.len() - 1;
         true
+    }
+
+    fn open_archive(&self, path: &Path) -> Result<Arc<Archive>, String> {
+        let not_dir = || format!("Não é uma pasta: {}", path.display());
+        let file = archive::containing_file(path).ok_or_else(not_dir)?;
+        let arc = match &self.archive {
+            Some(a) if a.file == file && !a.is_stale() => a.clone(),
+            _ => Arc::new(Archive::open(file).map_err(|e| format!("{}: {e}", file.display()))?),
+        };
+        if arc.inner(path).is_some_and(|i| arc.is_dir(&i)) { Ok(arc) } else { Err(not_dir()) }
     }
 
     pub fn go_parent(&mut self) {

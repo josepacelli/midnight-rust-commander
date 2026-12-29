@@ -6,10 +6,56 @@ use crate::fsutil::Entry;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static SESSION_SEQ: AtomicUsize = AtomicUsize::new(1);
+
+fn run_cancelable(cmd: &mut Command, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Operação cancelada".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().map_err(|e| format!("Falha ao iniciar SSH/SCP: {e}"))?;
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // Drenar os dois canais evita que o processo bloqueie com os buffers cheios.
+    let status = std::thread::scope(|scope| {
+        let output = scope.spawn(|| stdout.read_to_end(&mut out));
+        let errors = scope.spawn(|| stderr.read_to_end(&mut err));
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                output.join().unwrap().map_err(|e| e.to_string())?;
+                errors.join().unwrap().map_err(|e| e.to_string())?;
+                return Ok(status);
+            }
+            if cancel.load(Ordering::Relaxed) {
+                // O scp inicia seu próprio ssh. Encerra apenas a árvore desta operação.
+                #[cfg(unix)]
+                unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL); }
+                #[cfg(windows)]
+                let _ = crate::fsutil::command("taskkill.exe")
+                    .args(["/F", "/T", "/PID", &child.id().to_string()]).output();
+                let _ = child.kill();
+                child.wait().map_err(|e| e.to_string())?;
+                return Err(String::from("Operação cancelada"));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    })?;
+    if !status.success() {
+        let msg = String::from_utf8_lossy(if err.is_empty() { &out } else { &err });
+        return Err(if msg.trim().is_empty() { format!("Falha SSH/SCP: {status}") } else { clean_ssh_error(msg.trim()) });
+    }
+    Ok(out)
+}
 
 /// No Windows prefere o OpenSSH do sistema: o `scp` do Git no PATH lê `C:\...` como host remoto.
 fn bin(name: &str) -> String {
@@ -186,15 +232,24 @@ impl SshSession {
         res
     }
 
+    fn ssh_command(&self, remote_script: &str, tty: bool) -> Command {
+        let mut cmd = crate::fsutil::command(&bin("ssh"));
+        cmd.args(self.common_ssh_args(false));
+        if tty {
+            // Ao fechar o terminal, o servidor envia SIGHUP ao cp/mv/rm em primeiro plano.
+            cmd.arg("-tt");
+        }
+        cmd.arg("--").arg(self.profile.ssh_destination()).arg(remote_script);
+        cmd
+    }
+
+    pub fn exec_job(&self, script: &str, tty: bool, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+        self.with_auth_env(self.ssh_command(script, tty), |c| run_cancelable(c, cancel))
+    }
+
     /// Executa um comando remoto via `ssh` (opcionalmente enviando bytes pela entrada padrão).
     pub fn exec_remote(&self, remote_script: &str, stdin_bytes: Option<&[u8]>) -> Result<Vec<u8>, String> {
-        let mut cmd = crate::fsutil::command(&bin("ssh"));
-        for a in self.common_ssh_args(false) {
-            cmd.arg(a);
-        }
-        cmd.arg("--");
-        cmd.arg(self.profile.ssh_destination());
-        cmd.arg(remote_script);
+        let mut cmd = self.ssh_command(remote_script, false);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         if stdin_bytes.is_some() {
             cmd.stdin(Stdio::piped());
@@ -372,13 +427,13 @@ for n in os.listdir(\".\"):
         self.exec_remote(&script, None).map(|_| ())
     }
 
-    pub fn delete_many(&self, paths: &[PathBuf]) -> Result<(), String> {
+    pub fn delete_many(&self, paths: &[PathBuf], cancel: &AtomicBool) -> Result<(), String> {
         if paths.is_empty() {
             return Ok(());
         }
         let args: Vec<String> = paths.iter().map(|p| posix_quote(&to_posix_str(p))).collect();
         let script = format!("rm -rf -- {}", args.join(" "));
-        self.exec_remote(&script, None).map(|_| ())
+        self.exec_job(&script, true, cancel).map(|_| ())
     }
 
     pub fn chmod_many(&self, paths: &[PathBuf], mode: u32) -> Result<(), String> {
@@ -403,8 +458,29 @@ for n in os.listdir(\".\"):
         self.exec_remote(&script, Some(data)).map(|_| ())
     }
 
+    /// Uma consulta por lote. Sem Python, o SCP continua com progresso por item.
+    pub fn transfer_sizes(&self, paths: &[PathBuf], allow_missing: bool, cancel: &AtomicBool) -> Option<Vec<u64>> {
+        let args = paths.iter().map(|p| posix_quote(&to_posix_str(p))).collect::<Vec<_>>().join(" ");
+        let missing = u8::from(allow_missing);
+        let script = format!(r#"python3 -c '
+import os, sys
+for path in sys.argv[1:]:
+    if {missing} and not os.path.exists(path):
+        print(0)
+    elif os.path.isdir(path):
+        print(sum(os.lstat(os.path.join(root, f)).st_size
+                  for root, _, files in os.walk(path) for f in files))
+    else:
+        print(os.stat(path).st_size)
+' {args}"#);
+        let out = self.exec_job(&script, false, cancel).ok()?;
+        let sizes: Vec<u64> = std::str::from_utf8(&out).ok()?.lines()
+            .map(str::parse).collect::<Result<_, _>>().ok()?;
+        (sizes.len() == paths.len()).then_some(sizes)
+    }
+
     /// Transfere um arquivo ou pasta local -> remoto (upload) via `scp`.
-    pub fn scp_upload(&self, local_src: &Path, remote_dest: &str) -> Result<(), String> {
+    pub fn scp_upload(&self, local_src: &Path, remote_dest: &str, cancel: &AtomicBool) -> Result<(), String> {
         let mut cmd = crate::fsutil::command(&bin("scp"));
         cmd.arg("-r").arg("-p");
         for a in self.common_ssh_args(true) {
@@ -414,20 +490,11 @@ for n in os.listdir(\".\"):
         cmd.arg("--");
         cmd.arg(local_src);
         cmd.arg(format!("{}:{}", self.profile.ssh_destination(), remote_dest));
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-        self.with_auth_env(cmd, |c| {
-            let out = c.output().map_err(|e| format!("Falha ao executar scp: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(clean_ssh_error(&err));
-            }
-            Ok(())
-        })
+        self.with_auth_env(cmd, |c| run_cancelable(c, cancel)).map(|_| ())
     }
 
     /// Transfere um arquivo ou pasta remoto -> local (download) via `scp`.
-    pub fn scp_download(&self, remote_src: &Path, local_dest: &Path) -> Result<(), String> {
+    pub fn scp_download(&self, remote_src: &Path, local_dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
         let rp = to_posix_str(remote_src);
         let mut cmd = crate::fsutil::command(&bin("scp"));
         cmd.arg("-r").arg("-p");
@@ -438,16 +505,7 @@ for n in os.listdir(\".\"):
         cmd.arg("--");
         cmd.arg(format!("{}:{}", self.profile.ssh_destination(), rp));
         cmd.arg(local_dest);
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-        self.with_auth_env(cmd, |c| {
-            let out = c.output().map_err(|e| format!("Falha ao executar scp: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(clean_ssh_error(&err));
-            }
-            Ok(())
-        })
+        self.with_auth_env(cmd, |c| run_cancelable(c, cancel)).map(|_| ())
     }
 }
 

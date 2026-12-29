@@ -6,6 +6,7 @@
 #![allow(deprecated)]
 
 mod app;
+mod archive;
 mod config;
 mod dialogs;
 mod fsutil;
@@ -28,6 +29,8 @@ use app::{App, Screen};
 use eframe::egui;
 use std::path::PathBuf;
 
+const APP_TITLE: &str = concat!("Midnight Rust Commander v", env!("CARGO_PKG_VERSION"));
+
 impl App {
     /// Um quadro da interface (sem a parte de captura de tela).
     pub fn frame_ui(&mut self, ui: &mut egui::Ui) {
@@ -41,7 +44,7 @@ impl App {
         } else {
             fsutil::tilde(&self.panels[self.active].path)
         };
-        let title = format!("Midnight Rust Commander — {path_lbl}");
+        let title = format!("{APP_TITLE} — {path_lbl}");
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
@@ -214,7 +217,7 @@ fn main() -> eframe::Result<()> {
     let mut vb = egui::ViewportBuilder::default()
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([760.0, 480.0])
-        .with_title("Midnight Rust Commander")
+        .with_title(APP_TITLE)
         .with_icon(icon::app_icon(256));
     if screenshot.is_some() {
         vb = vb.with_active(false);

@@ -139,9 +139,10 @@ function Rows({ items }: { items: { t: string; d: string }[] }) {
   )
 }
 
-const ASSET_KEYS = ['-arm64.pkg', '-intel.pkg', '_amd64.deb', '_arm64.deb', 'windows-x64', 'windows-arm64']
+const ASSET_KEYS = ['-arm64.pkg', '-intel.pkg', '_amd64.deb', '_arm64.deb',
+  'windows-x64.msi', 'windows-arm64.msi', 'windows-x64.zip', 'windows-arm64.zip']
 
-const macPkg = '~/Downloads/Midnight-Rust-Commander-0.1.7-arm64.pkg'
+const macPkg = '~/Downloads/Midnight-Rust-Commander-0.1.8-arm64.pkg'
 const removeQuarantine = `xattr -d com.apple.quarantine ${macPkg}`
 const openInstaller = `open ${macPkg}`
 
@@ -154,7 +155,7 @@ function useLatestAssets() {
       .then((rel: { assets: { name: string; browser_download_url: string }[] }) => {
         const out: Record<string, string> = {}
         for (const k of ASSET_KEYS) {
-          const a = rel.assets.find((x) => x.name.includes(k))
+          const a = rel.assets.find((x) => x.name.replace(/(windows-(?:x64|arm64))-.+\.(msi|zip)$/, '$1.$2').endsWith(k))
           if (a) out[k] = a.browser_download_url
         }
         setAssets(out)
@@ -242,7 +243,8 @@ function Sections() {
           {([
             ['mac', [['.pkg Apple Silicon', '-arm64.pkg'], ['.pkg Intel', '-intel.pkg']]],
             ['linux', [['.deb amd64', '_amd64.deb'], ['.deb arm64', '_arm64.deb']]],
-            ['windows', [['.zip x64', 'windows-x64'], ['.zip arm64', 'windows-arm64']]],
+            ['windows', [['.msi x64', 'windows-x64.msi'], ['.msi arm64', 'windows-arm64.msi'],
+              ['.zip x64', 'windows-x64.zip'], ['.zip arm64', 'windows-arm64.zip']]],
           ] as [string, [string, string][]][]).map(([os, files]) => (
             <div key={os} className="glass min-w-0 rounded-2xl p-6">
               <h3 className="font-heading text-xl font-semibold">{t(`install.${os}`)}</h3>

@@ -161,7 +161,7 @@ impl App {
         let mark = pos2(r.left() + 30., r.center().y);
         p.rect_filled(Rect::from_center_size(mark, vec2(30., 30.)), 8, rgb(42, 107, 230));
         Icon::Panels.draw(&p, mark, WHITE);
-        let name = if r.width() < 950. { "MRC" } else { "Midnight Rust Commander" };
+        let name = if r.width() < 950. { concat!("MRC v", env!("CARGO_PKG_VERSION")) } else { crate::APP_TITLE };
         let brand = p.text(mark + vec2(25., 0.), Align2::LEFT_CENTER, name, FontId::proportional(17.), WHITE);
         let menu = area(brand.right() + 24., r.top() + 12., 410., 30.);
         let titles = self.draw_menu_titles_gui(ui, menu, (WHITE, rgb(44, 65, 98), WHITE, t.panel_fg));
@@ -359,7 +359,7 @@ impl App {
             if side_item(ui, &t, Icon::Server, "Desconectar SSH", &ssh.label(), true).clicked() {
                 actions.push(Action::SshDisconnect(self.active));
             }
-        } else if side_item(ui, &t, Icon::Settings, "Configurações", concat!("Midnight Rust Commander v", env!("CARGO_PKG_VERSION")), false)
+        } else if side_item(ui, &t, Icon::Settings, "Configurações", crate::APP_TITLE, false)
             .clicked()
         {
             actions.push(Action::Config);

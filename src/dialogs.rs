@@ -154,6 +154,15 @@ fn shortcut_buttons(ui: &mut egui::Ui, paths: &[Option<String>; 2], picked: Opti
     });
 }
 
+fn progress_percent(frac: f32, control: Control, completed: bool) -> String {
+    if control == Control::Items {
+        if completed { return "100%".into(); }
+        if frac > 0.0 && frac < 0.01 { return "<1%".into(); }
+        return format!("{}%", ((frac * 100.0) as u32).min(99));
+    }
+    format!("{:.0}%", frac * 100.0)
+}
+
 fn clock(s: u64) -> String {
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
@@ -349,46 +358,49 @@ impl App {
             }
             Modal::ConfirmDelete { items, to_trash } => {
                 let mut answer = None;
-                if esc {
-                    answer = Some(false);
-                }
                 let n = items.len();
-                let names: Vec<String> = items.iter().take(6).map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect();
-                let mut trash = *to_trash;
-                self.show(ctx, "delete", true, 480.0, |ui| {
-                    Self::title(ui, "Apagar");
-                    ui.vertical_centered(|ui| {
-                        if n == 1 {
-                            ui.label(format!("Apagar \"{}\"?", names[0]));
-                        } else {
-                            ui.label(format!("Apagar {n} itens selecionados?"));
-                            for nm in &names {
-                                ui.label(RichText::new(nm).small());
-                            }
-                            if n > names.len() {
-                                ui.label(RichText::new(format!("… e mais {}", n - names.len())).small());
-                            }
+                let panel = &self.panels[self.active];
+                let remote = panel.is_remote();
+                let mut trash = *to_trash && !remote;
+                self.show(ctx, "delete", false, 480.0, |ui| {
+                    let title = if n == 1 { "Apagar este item?".to_string() } else { format!("Apagar {n} itens?") };
+                    Self::title(ui, &title);
+                    let path = panel.display_path();
+                    ui.label(crate::ui::ellipsize_mid(&path, 56)).on_hover_text(path);
+                    ui.add_space(4.0);
+                    let row = ui.text_style_height(&egui::TextStyle::Body);
+                    egui::ScrollArea::vertical().max_height(132.0).show_rows(ui, row, n, |ui, range| {
+                        for path in &items[range] {
+                            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                         }
-                        ui.add_space(6.0);
-                        if self.panels[self.active].is_remote() {
-                            trash = false;
-                            ui.label(RichText::new("Atenção: será apagado permanentemente no servidor SSH!").strong());
+                    });
+                    ui.add_space(8.0);
+                    if !remote {
+                        ui.checkbox(&mut trash, "Usar a Lixeira");
+                    }
+                    if trash {
+                        ui.label("Você poderá restaurar os itens pela Lixeira.");
+                    } else {
+                        let warning = if remote { "Exclusão permanente no servidor SSH. Esta ação não pode ser desfeita." }
+                            else { "Esta ação não pode ser desfeita." };
+                        ui.label(RichText::new(warning).strong());
+                    }
+                    ui.add_space(12.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button = if trash {
+                            egui::Button::new(b("Mover para a Lixeira"))
                         } else {
-                            ui.checkbox(&mut trash, "Enviar para a Lixeira (pode ser recuperado)");
-                            if !trash {
-                                ui.label(RichText::new("Atenção: será apagado permanentemente!").strong());
-                            }
+                            egui::Button::new(RichText::new(b("Apagar permanentemente")).color(Color32::WHITE))
+                                .fill(Color32::from_rgb(178, 39, 45))
+                        };
+                        let confirm = ui.add(button);
+                        let cancel = ui.button(b("Cancelar"));
+                        if esc || cancel.clicked() {
+                            answer = Some(false);
+                        } else if confirm.clicked() || (enter && !ui.memory(|m| m.focused().is_some())) {
+                            answer = Some(true);
                         }
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(130.0);
-                            if ui.button(b("Sim")).clicked() || enter {
-                                answer = Some(true);
-                            }
-                            if ui.button(b("Não")).clicked() {
-                                answer = Some(false);
-                            }
-                        });
                     });
                 });
                 *to_trash = trash;
@@ -418,7 +430,7 @@ impl App {
                 let shortcuts = [self.active, self.other()].map(|k| {
                     let p = &self.panels[k];
                     let same = match (&p.ssh, &*dst_ssh) {
-                        (None, None) => true,
+                        (None, None) => p.archive.is_none(),
                         (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
                         _ => false,
                     };
@@ -1291,7 +1303,7 @@ impl App {
             ui.label(RichText::new("Insert adiciona, Delete remove, Enter abre.").small());
         });
         if add {
-            let p = self.panels[self.active].path.clone();
+            let p = self.panels[self.active].real_dir();
             if !self.cfg.hotlist.contains(&p) {
                 self.cfg.hotlist.push(p);
             }
@@ -1432,7 +1444,15 @@ impl App {
             let sd = crate::app::expand_tilde(fd.start.trim());
             let pat = if fd.pattern.trim().is_empty() { "*".to_string() } else { fd.pattern.trim().to_string() };
             fd.sel = None;
-            fd.job = Some(jobs::start_find(sd, pat, fd.content.clone(), fd.case, fd.hidden, ctx.clone()));
+            let archive = self.panels[self.active].archive.clone().filter(|a| sd.starts_with(&a.file));
+            fd.job = match archive {
+                Some(_) if !fd.content.is_empty() => {
+                    self.message("Buscar arquivo", "Dentro de arquivos compactados a busca é só por nome.", true);
+                    return false;
+                }
+                Some(a) => Some(a.find(&sd, &pat, fd.case, fd.hidden)),
+                None => Some(jobs::start_find(sd, pat, fd.content.clone(), fd.case, fd.hidden, ctx.clone())),
+            };
         }
         if running {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1453,6 +1473,12 @@ impl App {
             return false;
         }
         if let Some(p) = view {
+            if crate::archive::is_inside(&p) {
+                cancel_job(fd);
+                self.view_archived(&p);
+                // o diálogo fecha; uma mensagem de erro aberta por view_archived permanece
+                return false;
+            }
             match crate::viewer::Viewer::open(p) {
                 Ok(v) => {
                     cancel_job(fd);
@@ -1672,6 +1698,9 @@ impl App {
         self.show(ctx, "cancel_job", false, 420.0, |ui| {
             Self::title(ui, "Cancelar a operação?");
             ui.label("O que já foi processado não será desfeito.");
+            if self.job.as_ref().is_some_and(|j| j.control == Control::Items) {
+                ui.label("Arquivos incompletos podem permanecer no destino.");
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let keep = ui.button(b("Continuar operação"));
@@ -1794,7 +1823,8 @@ impl App {
         let can_control = matches!(control, Control::Files | Control::Items);
         let secs = job.active_time().as_secs_f64().max(0.001);
         let speed = db as f64 / secs;
-        let eta = (speed > 1.0 && tb > db).then(|| ((tb - db) as f64 / speed) as u64);
+        let has_sample = control != Control::Items || fdone > 0;
+        let eta = (has_sample && speed > 1.0 && tb > db).then(|| ((tb - db) as f64 / speed) as u64);
         let frac = if tb > 0 { db as f32 / tb as f32 } else { df as f32 / tf.max(1) as f32 };
         let skip_label = if control == Control::Items { "Pular próximo item" } else { "Pular" };
         // as teclas são consumidas antes dos botões para não acionar o que tiver foco
@@ -1814,7 +1844,7 @@ impl App {
                 });
             } else {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{:.0}%", frac * 100.0)).size(30.0).strong());
+                    ui.label(RichText::new(progress_percent(frac, control, df == tf && tf > 0)).size(30.0).strong());
                     if let Some(e) = eta {
                         ui.label(RichText::new(format!("restam ~{}", clock(e))).size(18.0));
                     }
@@ -1825,7 +1855,7 @@ impl App {
                 } else {
                     format!("{df} de {tf} itens")
                 };
-                if db > 0 {
+                if db > 0 && has_sample {
                     info.push_str(&format!("  ·  {}/s", fsutil::human_size(speed as u64)));
                 }
                 ui.label(info);
@@ -1837,7 +1867,7 @@ impl App {
             egui::CollapsingHeader::new("Detalhes").id_salt("job_details").show(ui, |ui| {
                 ui.label(format!("Destino: {}", ellipsize_left(&dest, 62)));
                 if ftot > 0 {
-                    ui.label(RichText::new("Arquivo atual").small());
+                    ui.label(RichText::new(if control == Control::Items { "Item atual" } else { "Arquivo atual" }).small());
                     ui.add(egui::ProgressBar::new(fdone as f32 / ftot as f32).text(format!("{} de {}", fsutil::human_size(fdone), fsutil::human_size(ftot))));
                 }
                 ui.label(format!("{df} de {tf} arquivos  ·  {skipped} pulados  ·  decorrido {}", clock(secs as u64)));
@@ -1903,7 +1933,7 @@ impl App {
                 self.dialog_frame(false).show(ui, |ui| {
                     ui.set_width(280.0);
                     ui.label(RichText::new(if paused { format!("{title} (pausado)") } else { title }).strong());
-                    let bar = if opaque { "em andamento".to_string() } else { format!("{:.0}%  ·  {df}/{tf}", frac * 100.0) };
+                    let bar = if opaque { "em andamento".to_string() } else { format!("{}  ·  {df}/{tf}", progress_percent(frac, job.control, df == tf && tf > 0)) };
                     ui.add(egui::ProgressBar::new(if opaque { 0.0 } else { frac }).text(bar));
                     ui.horizontal(|ui| {
                         if ui.button(b("Mostrar (Alt+B)")).clicked() {

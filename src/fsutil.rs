@@ -681,6 +681,7 @@ pub fn dir_size(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> u64 {
         }
         let Ok(rd) = fs::read_dir(&p) else { continue };
         for it in rd.flatten() {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) { return total; }
             let Ok(m) = fs::symlink_metadata(it.path()) else { continue };
             if m.is_dir() {
                 stack.push(it.path());

@@ -1,12 +1,13 @@
 //! Tarefas em segundo plano: copiar, mover, apagar, buscar arquivos, calcular
 //! tamanhos de pastas e executar comandos. A interface acompanha o progresso.
 
+use crate::archive::Archive;
 use crate::fsutil;
 use eframe::egui;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -206,6 +207,72 @@ pub fn start_copy_move(kind: OpKind, sources: Vec<PathBuf>, dest: PathBuf, mode:
     job
 }
 
+/// Extrai itens de um ZIP/RAR aberto como pasta. `items` são caminhos virtuais;
+/// `dest` segue a mesma regra da cópia comum.
+pub fn start_archive_copy(arc: Arc<Archive>, items: Vec<PathBuf>, dest: PathBuf, mode: Overwrite, ctx: egui::Context) -> Job {
+    let (job, progress, cancel) = Job::new("Copiando");
+    let (pause, skip) = (job.pause.clone(), job.skip.clone());
+    std::thread::spawn(move || {
+        let into_dir = items.len() > 1 || dest.is_dir();
+        // (nome interno, pasta raiz confiável, caminho relativo a ela)
+        let mut plan: Vec<(String, PathBuf, PathBuf)> = vec![];
+        for item in &items {
+            let Some(top) = arc.inner(item).filter(|i| arc.members.contains_key(i)) else {
+                progress.lock().unwrap().errors.push(format!("{}: não encontrado", item.display()));
+                continue;
+            };
+            let (root, base) = if into_dir {
+                (dest.clone(), PathBuf::from(top.rsplit('/').next().unwrap_or(&top)))
+            } else {
+                (dest.parent().unwrap_or(&dest).to_path_buf(), PathBuf::from(dest.file_name().unwrap_or_default()))
+            };
+            let prefix = format!("{top}/");
+            let children = arc.members.range(prefix.clone()..).map(|(k, _)| k).take_while(|k| k.starts_with(&prefix));
+            for name in std::iter::once(&top).chain(children) {
+                let mut rel = base.clone();
+                rel.extend(name[top.len()..].split('/').filter(|s| !s.is_empty()));
+                plan.push((name.clone(), root.clone(), rel));
+            }
+        }
+        {
+            let mut p = progress.lock().unwrap();
+            p.total_files = plan.iter().filter(|(n, ..)| !arc.members[n].is_dir).count() as u64;
+            p.total_bytes = plan.iter().filter(|(n, ..)| !arc.members[n].is_dir).map(|(n, ..)| arc.members[n].size).sum();
+            p.counting = false;
+        }
+        let mut w = Worker { progress: progress.clone(), cancel: cancel.clone(), pause, skip, mode, ctx: ctx.clone() };
+        for (name, root, rel) in plan {
+            w.wait_pause();
+            if w.cancelled() {
+                break;
+            }
+            if let Err(e) = w.extract_member(&arc, &name, &root, &rel) {
+                w.err(format!("{name}: {e}"));
+            }
+        }
+        progress.lock().unwrap().finished = true;
+        ctx.request_repaint();
+    });
+    job
+}
+
+/// Cria as pastas de `rel` dentro de `root` sem atravessar links, que poderiam
+/// levar a gravação para fora do destino.
+fn make_dirs_inside(root: &Path, rel: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut dir = root.to_path_buf();
+    for part in rel.components() {
+        let std::path::Component::Normal(part) = part else { return Err("caminho inseguro".into()) };
+        dir.push(part);
+        match fs::symlink_metadata(&dir) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(format!("{}: já existe e não é uma pasta (links não são seguidos)", dir.display())),
+            Err(_) => fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?,
+        }
+    }
+    Ok(dir)
+}
+
 /// Os dois caminhos diferem só em maiúsculas/minúsculas (e o SO ignora a diferença)?
 pub fn is_case_rename(a: &Path, b: &Path) -> bool {
     cfg!(any(windows, target_os = "macos")) && a != b && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
@@ -290,16 +357,17 @@ impl Worker {
 
     /// Decide se deve escrever por cima de `dst`. Retorna false para pular.
     fn may_overwrite(&mut self, src: &Path, dst: &Path) -> bool {
+        let sm = fs::metadata(src).ok();
+        let size = sm.as_ref().map(|m| m.len()).unwrap_or(0);
+        self.may_overwrite_with(src, size, sm.and_then(|m| m.modified().ok()), dst)
+    }
+
+    fn may_overwrite_with(&mut self, src: &Path, src_size: u64, src_time: Option<std::time::SystemTime>, dst: &Path) -> bool {
         if fs::symlink_metadata(dst).is_err() {
             return true;
         }
-        let sm = fs::metadata(src).ok();
         let dm = fs::metadata(dst).ok();
-        let newer = || {
-            let a = sm.as_ref().and_then(|m| m.modified().ok());
-            let b = dm.as_ref().and_then(|m| m.modified().ok());
-            a > b
-        };
+        let newer = || src_time > dm.as_ref().and_then(|m| m.modified().ok());
         match self.mode {
             Overwrite::All => return true,
             Overwrite::Skip => return false,
@@ -312,9 +380,9 @@ impl Worker {
             p.conflict = Some(Conflict {
                 src: src.to_path_buf(),
                 dst: dst.to_path_buf(),
-                src_size: sm.as_ref().map(|m| m.len()).unwrap_or(0),
+                src_size,
                 dst_size: dm.as_ref().map(|m| m.len()).unwrap_or(0),
-                src_time: fsutil::format_time_full(sm.as_ref().and_then(|m| m.modified().ok())),
+                src_time: fsutil::format_time_full(src_time),
                 dst_time: fsutil::format_time_full(dm.as_ref().and_then(|m| m.modified().ok())),
                 reply: tx,
             });
@@ -341,6 +409,79 @@ impl Worker {
                 false
             }
         }
+    }
+
+    fn extract_member(&mut self, arc: &Archive, name: &str, root: &Path, rel: &Path) -> Result<(), String> {
+        let m = &arc.members[name];
+        if m.is_link {
+            return Err("link ignorado".into());
+        }
+        if m.is_dir {
+            return make_dirs_inside(root, rel).map(|_| ());
+        }
+        let file_name = rel.file_name().ok_or("caminho inseguro")?;
+        let dir = make_dirs_inside(root, rel.parent().unwrap_or(Path::new("")))?;
+        let out = dir.join(file_name);
+        if let Ok(old) = fs::symlink_metadata(&out) {
+            if !old.is_file() {
+                return Err(format!("{}: já existe uma pasta ou link com esse nome", out.display()));
+            }
+            if fs::canonicalize(&out).ok() == fs::canonicalize(&arc.file).ok() {
+                return Err("o destino é o próprio arquivo compactado".into());
+            }
+        }
+        if !self.may_overwrite_with(&arc.virtual_path(name), m.size, m.modified, &out) {
+            let mut p = self.progress.lock().unwrap();
+            p.done_bytes += m.size;
+            p.done_files += 1;
+            return Ok(());
+        }
+        {
+            let mut p = self.progress.lock().unwrap();
+            p.current = name.to_string();
+            p.dest = out.display().to_string();
+            p.file_done = 0;
+            p.file_total = m.size;
+        }
+        // grava ao lado e renomeia: erro ou cancelamento não estragam o arquivo antigo
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let tmp = dir.join(format!(".mrc-{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let result = arc.with_reader(name, |input| {
+            // nunca grava além do tamanho declarado no índice
+            let done = self.pump(&mut input.take(m.size.saturating_add(1)), &mut output, &out)?;
+            if done && output.metadata().map_err(|e| e.to_string())?.len() != m.size {
+                return Err("tamanho diferente do índice (arquivo corrompido?)".into());
+            }
+            Ok(done)
+        });
+        if matches!(result, Ok(true)) {
+            if let Some(t) = m.modified {
+                let _ = output.set_modified(t);
+            }
+        }
+        drop(output);
+        let done = match result {
+            Ok(true) => {
+                #[cfg(unix)]
+                if m.mode & 0o777 != 0 {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(m.mode & 0o777));
+                }
+                fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display()))
+            }
+            Ok(false) => {
+                let _ = fs::remove_file(&tmp);
+                return Ok(());
+            }
+            Err(e) => Err(e),
+        };
+        if done.is_err() {
+            let _ = fs::remove_file(&tmp);
+        } else {
+            self.progress.lock().unwrap().done_files += 1;
+        }
+        done
     }
 
     fn copy_any(&mut self, src: &Path, dst: &Path) -> bool {
@@ -969,6 +1110,23 @@ fn zip_extract(w: &mut Worker, archive: &Path, dest: &Path) -> Result<(), String
 // ---------------------------------------------------------------------------
 // Transferências e exclusões remotas via SCP / SSH
 
+pub(crate) fn scp_size(path: &Path, cancel: &AtomicBool) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    if meta.is_dir() { fsutil::dir_size(path, cancel) } else { meta.len() }
+}
+
+// O scp não publica o andamento sem terminal. Só medimos alvos novos,
+// para não contabilizar arquivos que já existiam em uma pasta mesclada.
+fn new_scp_targets(remote: &crate::ssh::SshSession, dest: &str, sources: &[PathBuf], cancel: &AtomicBool) -> Vec<bool> {
+    let dir = crate::ssh::posix_quote(dest);
+    let names = sources.iter().map(|p| crate::ssh::posix_quote(&p.file_name().unwrap_or_default().to_string_lossy()))
+        .collect::<Vec<_>>().join(" ");
+    let cmd = format!("cd -- {dir} || exit 1; for f in {names}; do if [ -e \"$f\" ] || [ -L \"$f\" ]; then echo 0; else echo 1; fi; done");
+    let out = remote.exec_job(&cmd, false, cancel).unwrap_or_default();
+    let flags: Vec<_> = String::from_utf8_lossy(&out).lines().map(|s| s == "1").collect();
+    if flags.len() == sources.len() { flags } else { vec![false; sources.len()] }
+}
+
 pub fn start_scp_transfer(
     kind: OpKind,
     sources: Vec<PathBuf>,
@@ -992,17 +1150,16 @@ pub fn start_scp_transfer(
 
     std::thread::spawn(move || {
         let total_files = sources.len() as u64;
-        let mut total_bytes = 0u64;
-        if src_ssh.is_none() {
-            for s in &sources {
-                let mut f_cnt = 0u64;
-                count(s, &mut total_bytes, &mut f_cnt);
-            }
-        }
+        let sizes = match &src_ssh {
+            Some(session) => session.transfer_sizes(&sources, false, &cancel).unwrap_or_else(|| vec![0; sources.len()]),
+            None => sources.iter().take_while(|_| !cancel.load(Ordering::Relaxed)).map(|s| scp_size(s, &cancel)).collect(),
+        };
+        let target_dir = if dst_ssh.is_some() { PathBuf::from(&dest) } else { crate::app::expand_tilde(&dest) };
+        let new_targets = dst_ssh.as_ref().map(|s| new_scp_targets(s, &dest, &sources, &cancel));
         {
             let mut p = progress.lock().unwrap();
             p.total_files = total_files.max(1);
-            p.total_bytes = total_bytes;
+            p.total_bytes = sizes.iter().sum();
             p.counting = false;
         }
         ctx.request_repaint();
@@ -1023,11 +1180,9 @@ pub fn start_scp_transfer(
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| src.to_string_lossy().to_string());
-            let item_bytes = if src_ssh.is_none() {
-                fs::metadata(src).map(|m| m.len()).unwrap_or(0)
-            } else {
-                0
-            };
+            let item_bytes = sizes[idx];
+            let target = target_dir.join(src.file_name().unwrap_or_default());
+            let is_new = new_targets.as_ref().map_or_else(|| matches!(target.try_exists(), Ok(false)), |v| v[idx]);
 
             {
                 let mut p = progress.lock().unwrap();
@@ -1038,20 +1193,19 @@ pub fn start_scp_transfer(
             }
             ctx.request_repaint();
 
-            let res = match (&src_ssh, &dst_ssh) {
+            let transfer = || match (&src_ssh, &dst_ssh) {
                 (None, Some(remote_dst)) => {
-                    let r = remote_dst.scp_upload(src, &dest);
-                    if r.is_ok() && kind == OpKind::Move {
+                    let r = remote_dst.scp_upload(src, &dest, &cancel);
+                    if r.is_ok() && kind == OpKind::Move && !cancel.load(Ordering::Relaxed) {
                         let _ = if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) };
                     }
                     r
                 }
                 (Some(remote_src), None) => {
-                    let local_target = crate::app::expand_tilde(&dest);
-                    let _ = fs::create_dir_all(&local_target);
-                    let r = remote_src.scp_download(src, &local_target);
-                    if r.is_ok() && kind == OpKind::Move {
-                        let _ = remote_src.delete_many(std::slice::from_ref(src));
+                    let _ = fs::create_dir_all(&target_dir);
+                    let r = remote_src.scp_download(src, &target_dir, &cancel);
+                    if r.is_ok() && kind == OpKind::Move && !cancel.load(Ordering::Relaxed) {
+                        remote_src.delete_many(std::slice::from_ref(src), &cancel)?;
                     }
                     r
                 }
@@ -1071,30 +1225,62 @@ pub fn start_scp_transfer(
                                 crate::ssh::posix_quote(&dest)
                             )
                         };
-                        rs.exec_remote(&cmd, None).map(|_| ())
+                        rs.exec_job(&cmd, true, &cancel).map(|_| ())
                     } else {
                         let stage = std::env::temp_dir().join(format!("mrc-scp-relay-{}-{idx}", std::process::id()));
                         let _ = fs::create_dir_all(&stage);
-                        let r = rs.scp_download(src, &stage).and_then(|_| {
+                        let r = rs.scp_download(src, &stage, &cancel).and_then(|_| {
                             let staged_item = stage.join(&src_name);
-                            rd.scp_upload(&staged_item, &dest)
+                            rd.scp_upload(&staged_item, &dest, &cancel)
                         });
-                        if r.is_ok() && kind == OpKind::Move {
-                            let _ = rs.delete_many(std::slice::from_ref(src));
-                        }
                         let _ = fs::remove_dir_all(&stage);
+                        if r.is_ok() && kind == OpKind::Move && !cancel.load(Ordering::Relaxed) {
+                            rs.delete_many(std::slice::from_ref(src), &cancel)?;
+                        }
                         r
                     }
                 }
                 (None, None) => Ok(()),
             };
 
+            let base = progress.lock().unwrap().done_bytes;
+            let res = if is_new && item_bytes > 0 {
+                std::thread::scope(|scope| {
+                    let (tx, rx) = channel::<()>();
+                    let remote = dst_ssh.as_deref();
+                    let (progress, ctx, cancel) = (&progress, &ctx, &cancel);
+                    scope.spawn(move || {
+                        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(std::time::Duration::from_secs(1)) {
+                            let bytes = match remote {
+                                Some(s) => match s.transfer_sizes(std::slice::from_ref(&target), true, cancel) {
+                                    Some(v) => v[0],
+                                    None => break,
+                                },
+                                None => scp_size(&target, cancel),
+                            };
+                            let mut p = progress.lock().unwrap();
+                            p.file_done = bytes.min(item_bytes - 1);
+                            p.done_bytes = base + p.file_done;
+                            ctx.request_repaint();
+                        }
+                    });
+                    let result = transfer();
+                    drop(tx);
+                    result
+                })
+            } else {
+                transfer()
+            };
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
             let mut p = progress.lock().unwrap();
             if let Err(e) = res {
+                p.done_bytes = base;
                 p.errors.push(format!("{src_name}: {e}"));
             } else {
-                p.done_files = (idx + 1) as u64;
-                p.done_bytes = p.done_bytes.saturating_add(item_bytes);
+                p.done_files += 1;
+                p.done_bytes = base + item_bytes;
                 p.file_done = item_bytes;
             }
             drop(p);
@@ -1135,7 +1321,8 @@ pub fn start_remote_delete(
                 p.current = nm.clone();
             }
             ctx.request_repaint();
-            if let Err(e) = sess.delete_many(std::slice::from_ref(item)) {
+            if let Err(e) = sess.delete_many(std::slice::from_ref(item), &cancel) {
+                if cancel.load(Ordering::Relaxed) { break; }
                 progress.lock().unwrap().errors.push(format!("{nm}: {e}"));
             } else {
                 progress.lock().unwrap().done_files = (i + 1) as u64;
