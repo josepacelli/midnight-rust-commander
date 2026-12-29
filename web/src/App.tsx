@@ -164,6 +164,33 @@ function useLatestAssets() {
   return assets
 }
 
+const screenshots = ['drag', 'panels', 'native', 'classic', 'dark', 'light', 'menu']
+
+function Screenshots() {
+  const { t } = useTranslation()
+  const [selected, setSelected] = useState('drag')
+  const src = img(`${selected}.png`)
+  return (
+    <section id="shots" className="py-8">
+      <Heading title={t('shots.title')} lead={t('shots.lead')} />
+      <div className="mb-4 flex flex-wrap gap-2">
+        {screenshots.map((name) => (
+          <button key={name} type="button" aria-pressed={selected === name} onClick={() => setSelected(name)}
+            className="min-h-11 cursor-pointer rounded-full border border-border px-4 text-sm font-semibold hover:border-accent aria-pressed:bg-accent aria-pressed:text-accent-foreground">
+            {t(`shots.${name}.label`)}
+          </button>
+        ))}
+      </div>
+      <figure>
+        <a href={src} className="block cursor-zoom-in" aria-label={t('shots.zoom', { name: t(`shots.${selected}.label`) })}>
+          <img src={src} alt={t(`shots.${selected}.label`)} loading="lazy" width={1280} height={800} className="w-full rounded-2xl border border-border" />
+        </a>
+        <figcaption aria-live="polite" className="mt-3 text-muted-foreground">{t(`shots.${selected}.caption`)}</figcaption>
+      </figure>
+    </section>
+  )
+}
+
 function Sections() {
   const { t } = useTranslation()
   const assets = useLatestAssets()
@@ -178,13 +205,7 @@ function Sections() {
         <Rows items={steps} />
       </section>
 
-      <section id="shots" className="py-8">
-        <Heading title={t('shots.title')} lead={t('shots.lead')} />
-        <figure>
-          <img src={img('menu.png')} alt={t('shots.alt')} loading="lazy" width={1280} height={800} className="w-full rounded-2xl border border-border" />
-          <figcaption className="mt-3 text-sm text-muted-foreground">{t('shots.one')}</figcaption>
-        </figure>
-      </section>
+      <Screenshots />
 
       <section id="features" className="py-20">
         <Heading title={t('features.title')} />
