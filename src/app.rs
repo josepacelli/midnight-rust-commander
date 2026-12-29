@@ -12,11 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// Trocar o painel para outra unidade (Windows).
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Drive(usize, char),
+    OpenPlace(usize, PathBuf),
     Help,
     UserMenu,
     View,
@@ -38,7 +36,7 @@ pub enum Action {
     FindFile,
     QuickCd,
     Hotlist,
-    AddHotlist,
+    AddHotlist(usize),
     DirHistory,
     CmdHistory,
     Compare,
@@ -433,11 +431,16 @@ impl App {
             return;
         }
         match a {
-            Action::Drive(side, c) => {
-                self.active = side;
-                if !self.act().chdir(PathBuf::from(format!("{c}:\\"))) {
-                    let err = self.act().error.take().unwrap_or_default();
-                    self.message("Unidade", err, true);
+            Action::OpenPlace(side, path) => {
+                let panel = &mut self.panels[side];
+                if panel.chdir(path) {
+                    self.active = side;
+                    if matches!(panel.mode, ListMode::QuickView | ListMode::Info) {
+                        panel.mode = ListMode::Full;
+                    }
+                } else {
+                    let err = panel.error.take().unwrap_or_default();
+                    self.message("Abrir pasta", err, true);
                 }
             }
             Action::Help => self.open_modal(Modal::Help),
@@ -548,8 +551,8 @@ impl App {
             }
             Action::QuickCd => self.open_modal(Modal::QuickCd { path: String::new() }),
             Action::Hotlist => self.open_modal(Modal::Hotlist { sel: 0 }),
-            Action::AddHotlist => {
-                let p = self.panels[self.active].real_dir();
+            Action::AddHotlist(side) => {
+                let p = self.panels[side].real_dir();
                 if !self.cfg.hotlist.contains(&p) {
                     self.cfg.hotlist.push(p.clone());
                 }
@@ -1455,7 +1458,7 @@ impl App {
                 Key::D => Some(Action::Compare),
                 Key::C => Some(Action::Chmod),
                 Key::S | Key::L => Some(Action::Symlink),
-                Key::H => Some(Action::AddHotlist),
+                Key::H => Some(Action::AddHotlist(self.active)),
                 Key::T => Some(Action::OpenTerminal),
                 _ => None,
             };

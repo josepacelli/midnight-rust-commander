@@ -528,6 +528,74 @@ fn comando_com_aspas_e_acentos() {
 }
 
 #[test]
+fn menus_de_locais_respeitam_o_painel_escolhido() {
+    use crate::app::{Action, App};
+    use crate::ui::MenuItem;
+    let base = tmp("menu-locais");
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, Some(base.join("teste.png")));
+    app.cfg.hotlist.clear();
+    for (side, menu) in [(0, 0), (1, 4)] {
+        let recent = base.join(format!("recente-{side}"));
+        let favorite = base.join(format!("favorito-{side}"));
+        fs::create_dir(&recent).unwrap();
+        fs::create_dir(&favorite).unwrap();
+        app.panels[side] = Panel::new(recent.clone());
+        assert!(app.panels[side].chdir(favorite.clone()));
+        app.active = 1 - side;
+        let other = app.panels[app.active].path.clone();
+        let add = app.menu_items(menu).into_iter().find_map(|item| match item {
+            MenuItem::Item { action: a @ Action::AddHotlist(_), .. } => Some(a),
+            _ => None,
+        }).unwrap();
+        app.run_action(&ctx, add);
+        assert!(app.cfg.hotlist.contains(&favorite));
+        let items = app.menu_items(menu);
+        let open = |path: &PathBuf| items.iter().find_map(|item| match item {
+            MenuItem::Item { action: a @ Action::OpenPlace(_, p), .. } if p == path => Some(a.clone()),
+            _ => None,
+        }).unwrap();
+        app.run_action(&ctx, open(&recent));
+        assert_eq!(app.active, side);
+        assert_eq!(app.panels[side].path, recent);
+        app.run_action(&ctx, open(&favorite));
+        assert_eq!(app.panels[side].path, favorite);
+        assert_eq!(app.panels[1 - side].path, other);
+    }
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn menu_longo_rola_ate_o_ultimo_local_pelo_teclado() {
+    use crate::app::App;
+    use crate::theme::ThemeKind;
+    let base = tmp("menu-rolagem");
+    for theme in [ThemeKind::Native, ThemeKind::ModernDark, ThemeKind::Classic] {
+        let ctx = egui::Context::default();
+        let mut app = App::with_ctx(&ctx, Some(base.join("teste.png")));
+        app.set_theme(&ctx, theme);
+        app.cfg.hotlist = (0..40).map(|i| base.join(format!("pasta-{i}"))).collect();
+        app.panels[1] = Panel::new(base.clone());
+        app.menu = Some((4, 0));
+        let last = app.menu_items(4).len() - 1;
+        for i in 0..18 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760., 480.))),
+                time: Some(i as f64 / 30.), ..Default::default()
+            };
+            if i == 3 {
+                input.events.push(egui::Event::Key { key: egui::Key::ArrowUp, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+            ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+        }
+        assert_eq!(app.menu, Some((4, last)));
+        let r = ctx.read_response(egui::Id::new(("menuitem", 4usize, last))).unwrap().rect;
+        assert!(r.bottom() <= 480. && r.top() >= 0., "{theme:?}: {r:?}");
+    }
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn menu_superior_e_ctrl_x() {
     use crate::app::App;
     use crate::theme::ThemeKind;
@@ -881,7 +949,7 @@ fn zip_aberto_e_somente_leitura_no_app() {
     app.screen = Screen::Panels;
     for a in [Action::Delete, Action::Move, Action::Edit, Action::Mkdir, Action::RenameHere] {
         app.modal = Modal::None;
-        app.run_action(&ctx, a);
+        app.run_action(&ctx, a.clone());
         assert!(matches!(app.modal, Modal::Message { error: true, .. }), "{a:?}");
     }
     // destino dentro do próprio arquivo é recusado

@@ -251,6 +251,8 @@ fn main() -> eframe::Result<()> {
             }
             // estado inicial opcional para capturas de verificação (só com --screenshot)
             if app.screenshot.is_some() {
+                app.user = "demo".into();
+                app.host = "desktop".into();
                 if let Ok(state) = std::env::var("MCGUI_SHOT_STATE") {
                     let ctx = cc.egui_ctx.clone();
                     use app::Action;
@@ -258,6 +260,14 @@ fn main() -> eframe::Result<()> {
                         "help" => app.run_action(&ctx, Action::Help),
                         "menu" => {
                             app.menu = Some((1, 0));
+                        }
+                        "places-left" | "places-right" => {
+                            app.set_theme(&ctx, theme::ThemeKind::Native);
+                            app.menu = Some((if state == "places-left" { 0 } else { 4 }, 0));
+                        }
+                        "archive" => {
+                            app.set_theme(&ctx, theme::ThemeKind::ModernDark);
+                            app.panels[0].mark_pattern("*.pdf", true, false);
                         }
                         "copy" => {
                             app.panels[0].cursor = 1.min(app.panels[0].entries.len().saturating_sub(1));

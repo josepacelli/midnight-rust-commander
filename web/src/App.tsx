@@ -58,9 +58,8 @@ function useTheme() {
   return [dark, () => setDark((d) => !d)] as const
 }
 
-function Header() {
+function Header({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }) {
   const { t, i18n } = useTranslation()
-  const [dark, toggleTheme] = useTheme()
   const other: Lang = i18n.language === 'pt' ? 'en' : 'pt'
   const links = [
     ['how', t('nav.how')],
@@ -93,7 +92,7 @@ function Header() {
   )
 }
 
-function Hero() {
+function Hero({ dark }: { dark: boolean }) {
   const { t } = useTranslation()
   const os = useMemo(detectOs, [])
   return (
@@ -108,7 +107,7 @@ function Hero() {
         </div>
       </div>
       <figure className="rise rise-3 relative mx-auto mt-14 max-w-5xl">
-        <img src={img('panels.png')} alt={t('hero.alt')} width={1280} height={800} className="w-full rounded-[22px] border border-white/25 shadow-[0_40px_90px_-30px_rgba(5,10,30,0.8)]" />
+        <img src={img(dark ? 'modern-dark.png' : 'panels.png')} alt={t('hero.alt', { theme: t(dark ? 'shots.modern-dark.label' : 'shots.panels.label') })} width={1280} height={800} className="w-full rounded-[22px] border border-white/25 shadow-[0_40px_90px_-30px_rgba(5,10,30,0.8)]" />
         <span className="glass absolute -bottom-5 left-[5%] rounded-full px-5 py-2.5 text-sm font-semibold">{t('hero.platforms')}</span>
         <span className="glass absolute top-[10%] -right-2 hidden rounded-full px-4 py-2 text-sm font-semibold sm:block">{t('hero.badge')}</span>
       </figure>
@@ -142,7 +141,7 @@ function Rows({ items }: { items: { t: string; d: string }[] }) {
 const ASSET_KEYS = ['-arm64.pkg', '-intel.pkg', '_amd64.deb', '_arm64.deb',
   'windows-x64.msi', 'windows-arm64.msi', 'windows-x64.zip', 'windows-arm64.zip']
 
-const macPkg = '~/Downloads/Midnight-Rust-Commander-0.1.9-arm64.pkg'
+const macPkg = '~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg'
 const removeQuarantine = `xattr -d com.apple.quarantine ${macPkg}`
 const openInstaller = `open ${macPkg}`
 
@@ -165,11 +164,11 @@ function useLatestAssets() {
   return assets
 }
 
-const screenshots = ['drag', 'panels', 'native', 'classic', 'dark', 'light', 'menu']
+const screenshots = ['modern-dark', 'panels', 'native', 'classic', 'dark', 'light', 'places', 'archive', 'drag', 'menu']
 
 function Screenshots() {
   const { t } = useTranslation()
-  const [selected, setSelected] = useState('drag')
+  const [selected, setSelected] = useState(screenshots[0])
   const src = img(`${selected}.png`)
   return (
     <section id="shots" className="py-8">
@@ -304,11 +303,12 @@ function Footer() {
 
 export default function App() {
   useGlassPointer()
+  const [dark, toggleTheme] = useTheme()
   return (
     <>
       <ScrollUi />
-      <Header />
-      <Hero />
+      <Header dark={dark} toggleTheme={toggleTheme} />
+      <Hero dark={dark} />
       <Sections />
       <Footer />
     </>

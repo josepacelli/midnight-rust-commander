@@ -4,7 +4,7 @@ use crate::fsutil::{Entry, FileKind, file_kind};
 use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Icon {
+pub(crate) enum Icon {
     Panels,
     Side,
     Back,

@@ -3,6 +3,7 @@
 
 use crate::app::{Action, App, Screen};
 use crate::fsutil::{self, FileKind};
+use crate::modern::Icon;
 use crate::panel::{ListMode, SortBy};
 use crate::theme::ThemeKind;
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
@@ -46,8 +47,33 @@ pub struct Metrics {
 }
 
 pub enum MenuItem {
-    Item { label: String, key: &'static str, action: Action, checked: bool },
+    Item { label: String, key: &'static str, action: Action, checked: bool, icon: Option<Icon> },
+    Section(&'static str),
     Sep,
+}
+
+fn menu_content(ui: &mut egui::Ui, mi: usize, rect: Rect, height: f32, draw: impl FnOnce(&mut egui::Ui, Rect)) {
+    if height <= rect.height() + 0.5 {
+        draw(ui, rect);
+        return;
+    }
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    egui::ScrollArea::vertical().id_salt(("menu_scroll", mi)).max_height(rect.height()).show(&mut child, |ui| {
+        let (content, _) = ui.allocate_exact_size(vec2(rect.width() - 10., height), Sense::hover());
+        draw(ui, content);
+    });
+}
+
+fn menu_response(ui: &egui::Ui, rect: Rect, mi: usize, i: usize, selected: bool, action: &Action) -> egui::Response {
+    let resp = ui.interact(rect, egui::Id::new(("menuitem", mi, i)), Sense::click());
+    if selected && ui.input(|input| input.key_pressed(Key::ArrowDown) || input.key_pressed(Key::ArrowUp)) {
+        resp.scroll_to_me(None);
+    }
+    if let Action::OpenPlace(_, path) = action {
+        resp.on_hover_text(path.display().to_string())
+    } else {
+        resp
+    }
 }
 
 const MENU_TITLES: [&str; 5] = ["Esquerda", "Arquivo", "Comando", "Opções", "Direita"];
@@ -74,13 +100,12 @@ impl App {
     }
 
     pub fn menu_items(&self, idx: usize) -> Vec<MenuItem> {
-        let it = |label: &str, key: &'static str, action: Action| MenuItem::Item { label: label.into(), key, action, checked: false };
-        let chk = |label: &str, key: &'static str, action: Action, c: bool| MenuItem::Item { label: label.into(), key, action, checked: c };
+        let chk = |label: &str, key: &'static str, action: Action, checked: bool| MenuItem::Item { label: label.into(), key, action, checked, icon: None };
+        let it = |label: &str, key: &'static str, action: Action| chk(label, key, action, false);
         match idx {
             0 | 4 => {
                 let side = if idx == 0 { 0 } else { 1 };
                 let m = self.panels[side].mode;
-                #[allow(unused_mut)]
                 let mut v = vec![
                     chk("Lista completa", "", Action::SetMode(side, ListMode::Full), m == ListMode::Full),
                     chk("Lista resumida", "", Action::SetMode(side, ListMode::Brief), m == ListMode::Brief),
@@ -98,10 +123,26 @@ impl App {
                         it("Reler pasta", "Ctrl+R", Action::Rescan(side))
                     },
                 ];
-                #[cfg(windows)]
-                if !self.panels[side].is_remote() {
-                    v.push(MenuItem::Sep);
-                    v.extend(fsutil::drives().into_iter().map(|c| it(&format!("Unidade {c}:"), "", Action::Drive(side, c))));
+                let panel = &self.panels[side];
+                let home = fsutil::home_dir();
+                for (section, paths) in self.places(side, "") {
+                    if (panel.is_remote() && section != "RECENTES") || (paths.is_empty() && section != "FAVORITOS") {
+                        continue;
+                    }
+                    v.push(MenuItem::Section(section));
+                    for path in paths {
+                        let (icon, name) = crate::modern::section_place(&path, home.as_deref(), section);
+                        v.push(MenuItem::Item {
+                            label: ellipsize_mid(&name, 32), key: "", checked: path == panel.path,
+                            action: Action::OpenPlace(side, path), icon: Some(icon),
+                        });
+                    }
+                    if section == "FAVORITOS" {
+                        v.push(MenuItem::Item {
+                            label: "Adicionar aos favoritos".into(), key: "", checked: false,
+                            action: Action::AddHotlist(side), icon: Some(Icon::Plus),
+                        });
+                    }
                 }
                 v
             }
@@ -138,7 +179,7 @@ impl App {
                 it("Buscar arquivo", "Ctrl+F", Action::FindFile),
                 it("Ir para pasta", "Ctrl+G", Action::QuickCd),
                 it("Pastas favoritas", "Ctrl+D", Action::Hotlist),
-                it("Adicionar aos favoritos", "Ctrl+X H", Action::AddHotlist),
+                it("Adicionar aos favoritos", "Ctrl+X H", Action::AddHotlist(self.active)),
                 it("Histórico de pastas", "Alt+H", Action::DirHistory),
                 it("Histórico de comandos", "Ctrl+E", Action::CmdHistory),
                 MenuItem::Sep,
@@ -370,8 +411,9 @@ impl App {
             (lw, kw)
         });
         let w = lw + if kw > 0.0 { kw + 32.0 } else { 0.0 } + 24.0 + pad * 2.0;
-        let h = items.iter().map(|i| if matches!(i, MenuItem::Sep) { sep_h } else { row_h }).sum::<f32>() + pad * 2.0;
+        let height = items.iter().map(|i| if matches!(i, MenuItem::Sep) { sep_h } else { row_h }).sum::<f32>();
         let screen = ctx.content_rect();
+        let h = (height + pad * 2.).min(screen.bottom() - menubar.bottom() - 8.);
         let mut x = self.menu_title_x(&Metrics { font: font.clone(), cw: 8.0, rh: row_h }, menubar, mi);
         if x + w > screen.right() - 4.0 {
             x = screen.right() - w - 4.0;
@@ -379,25 +421,23 @@ impl App {
         let pos = pos2(x.max(4.0), menubar.bottom() + 2.0);
         let mut clicked: Option<Action> = None;
         let mut hover_sel = None;
-        let area = egui::Area::new(egui::Id::new("dropdown")).fixed_pos(pos).order(egui::Order::Foreground).show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let draw = |ui: &mut egui::Ui, rect: Rect| {
             let p = ui.painter();
-            let radius = if native { 8.0 } else { 6.0 };
-            let shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if native { 110 } else { 45 }) };
-            p.add(shadow.as_shape(rect, radius));
-            p.rect_filled(rect, radius, bg);
-            p.rect_stroke(rect, radius, Stroke::new(1.0, stroke_c), egui::StrokeKind::Inside);
-            let mut y = rect.top() + pad;
+            let mut y = rect.top();
             for (i, item) in items.iter().enumerate() {
                 match item {
+                    MenuItem::Section(title) => {
+                        p.text(pos2(rect.left() + 12., y + row_h * 0.55), Align2::LEFT_CENTER, *title, FontId::proportional(11.5), key_fg);
+                        y += row_h;
+                    }
                     MenuItem::Sep => {
                         let yy = y + sep_h / 2.0;
                         p.line_segment([pos2(rect.left() + 10.0, yy), pos2(rect.right() - 10.0, yy)], Stroke::new(1.0, sep_c));
                         y += sep_h;
                     }
-                    MenuItem::Item { label, key, action, checked } => {
+                    MenuItem::Item { label, key, action, checked, icon } => {
                         let r = Rect::from_min_size(pos2(rect.left() + pad, y), vec2(w - pad * 2.0, row_h));
-                        let resp = ui.interact(r, egui::Id::new(("menuitem", mi, i)), Sense::click());
+                        let resp = menu_response(ui, r, mi, i, sel == i, action);
                         if resp.hovered() && pointer_moved(ui.ctx()) {
                             hover_sel = Some(i);
                         }
@@ -406,9 +446,12 @@ impl App {
                             p.rect_filled(r, 4.0, sel_bg);
                         }
                         let (tc, kc) = if is_sel { (sel_fg, sel_fg) } else { (fg, key_fg) };
+                        if let Some(icon) = icon {
+                            icon.draw(p, r.left_center() + vec2(13., 0.), kc);
+                        }
                         if *checked {
                             // marca desenhada: não depende de a fonte ter o glifo
-                            let c = pos2(r.left() + 13.0, r.center().y);
+                            let c = pos2(if icon.is_some() { r.right() - 14. } else { r.left() + 13. }, r.center().y);
                             p.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.0, 3.0)], Stroke::new(1.6, tc));
                             p.line_segment([c + vec2(-1.0, 3.0), c + vec2(4.5, -3.5)], Stroke::new(1.6, tc));
                         }
@@ -417,12 +460,22 @@ impl App {
                             p.text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, shortcut(key), key_font.clone(), kc);
                         }
                         if resp.clicked() {
-                            clicked = Some(*action);
+                            clicked = Some(action.clone());
                         }
                         y += row_h;
                     }
                 }
             }
+        };
+        let area = egui::Area::new(egui::Id::new("dropdown")).fade_in(self.screenshot.is_none()).fixed_pos(pos).order(egui::Order::Foreground).show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let p = ui.painter();
+            let radius = if native { 8.0 } else { 6.0 };
+            let shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if native { 110 } else { 45 }) };
+            p.add(shadow.as_shape(rect, radius));
+            p.rect_filled(rect, radius, bg);
+            p.rect_stroke(rect, radius, Stroke::new(1.0, stroke_c), egui::StrokeKind::Inside);
+            menu_content(ui, mi, rect.shrink2(vec2(0., pad)), height, draw);
         });
         if let Some(h) = hover_sel {
             self.menu = Some((mi, h));
@@ -455,38 +508,38 @@ impl App {
             .iter()
             .map(|i| match i {
                 MenuItem::Item { label, key, .. } => label.chars().count() + key.chars().count() + 4,
-                MenuItem::Sep => 0,
+                MenuItem::Sep | MenuItem::Section(_) => 0,
             })
             .max()
             .unwrap_or(10) as f32;
         let w = (label_w + 4.0) * mt.cw;
-        let h = items.iter().map(|i| if matches!(i, MenuItem::Sep) { mt.rh * 0.5 } else { mt.rh }).sum::<f32>() + mt.rh * 0.6;
+        let height = items.iter().map(|i| if matches!(i, MenuItem::Sep) { mt.rh * 0.5 } else { mt.rh }).sum::<f32>();
         let mut x = self.menu_title_x(mt, menubar, mi);
         let screen = ctx.content_rect();
+        let h = (height + mt.rh * 0.6).min(screen.bottom() - menubar.bottom() - 8.);
         if x + w > screen.right() {
             x = screen.right() - w - 4.0;
         }
         let pos = pos2(x, menubar.bottom());
         let mut clicked: Option<Action> = None;
         let mut hover_sel = None;
-        let area = egui::Area::new(egui::Id::new("dropdown")).fixed_pos(pos).order(egui::Order::Foreground).show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let draw = |ui: &mut egui::Ui, inner: Rect| {
             let p = ui.painter();
-            p.rect_filled(rect.translate(vec2(mt.cw, mt.rh * 0.5)), 0.0, Color32::from_black_alpha(150));
-            p.rect_filled(rect, 0.0, t.menubar_bg);
-            let inner = rect.shrink2(vec2(mt.cw * 0.5, mt.rh * 0.25));
-            p.rect_stroke(inner, 0.0, Stroke::new(1.0, t.menubar_fg), egui::StrokeKind::Inside);
-            let mut y = inner.top() + mt.rh * 0.05;
+            let mut y = inner.top();
             for (i, item) in items.iter().enumerate() {
                 match item {
+                    MenuItem::Section(title) => {
+                        p.text(pos2(inner.left() + mt.cw, y + mt.rh * 0.5), Align2::LEFT_CENTER, *title, mt.font.clone(), t.menubar_fg);
+                        y += mt.rh;
+                    }
                     MenuItem::Sep => {
                         let yy = y + mt.rh * 0.25;
                         p.line_segment([pos2(inner.left(), yy), pos2(inner.right(), yy)], Stroke::new(1.0, t.menubar_fg));
                         y += mt.rh * 0.5;
                     }
-                    MenuItem::Item { label, key, action, checked } => {
+                    MenuItem::Item { label, key, action, checked, .. } => {
                         let r = Rect::from_min_size(pos2(inner.left() + 1.0, y), vec2(inner.width() - 2.0, mt.rh));
-                        let resp = ui.interact(r, egui::Id::new(("menuitem", mi, i)), Sense::click());
+                        let resp = menu_response(ui, r, mi, i, sel == i, action);
                         if resp.hovered() && pointer_moved(ui.ctx()) {
                             hover_sel = Some(i);
                         }
@@ -499,12 +552,21 @@ impl App {
                         p.text(pos2(r.left() + mt.cw * 0.5, r.center().y), Align2::LEFT_CENTER, format!("{mark}{label}"), mt.font.clone(), fg);
                         p.text(pos2(r.right() - mt.cw, r.center().y), Align2::RIGHT_CENTER, *key, mt.font.clone(), fg);
                         if resp.clicked() {
-                            clicked = Some(*action);
+                            clicked = Some(action.clone());
                         }
                         y += mt.rh;
                     }
                 }
             }
+        };
+        let area = egui::Area::new(egui::Id::new("dropdown")).fade_in(self.screenshot.is_none()).fixed_pos(pos).order(egui::Order::Foreground).show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect.translate(vec2(mt.cw, mt.rh * 0.5)), 0.0, Color32::from_black_alpha(150));
+            p.rect_filled(rect, 0.0, t.menubar_bg);
+            let inner = rect.shrink2(vec2(mt.cw * 0.5, mt.rh * 0.25));
+            p.rect_stroke(inner, 0.0, Stroke::new(1.0, t.menubar_fg), egui::StrokeKind::Inside);
+            menu_content(ui, mi, inner.shrink2(vec2(0., mt.rh * 0.05)), height, draw);
         });
         if let Some(h) = hover_sel {
             self.menu = Some((mi, h));
@@ -557,7 +619,7 @@ impl App {
                 }
                 Key::Enter | Key::Space => {
                     if let Some(MenuItem::Item { action, .. }) = items.get(sel) {
-                        let a = *action;
+                        let a = action.clone();
                         self.menu = None;
                         self.run_action(ctx, a);
                     }
@@ -1065,7 +1127,7 @@ impl App {
                     Action::Quit,
                 ];
                 self.menu = None;
-                self.run_action(ctx, a[n - 1]);
+                self.run_action(ctx, a[n - 1].clone());
             }
             Screen::Output => match n {
                 1 => self.run_action(ctx, Action::Help),

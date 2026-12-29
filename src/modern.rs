@@ -7,7 +7,8 @@ use crate::native::finder_size;
 use crate::panel::{ListMode, SortBy};
 use crate::ui::{Metrics, cmd};
 use eframe::egui::{self, Align2, Color32, FontId, Id, Margin, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use icons::{Icon, file_icon};
+pub(crate) use icons::Icon;
+use icons::file_icon;
 use std::path::{Path, PathBuf};
 
 pub const SEARCH_ID: &str = "sidebar_search";
@@ -289,6 +290,25 @@ impl App {
         toggle
     }
 
+    pub(crate) fn places(&self, side: usize, q: &str) -> [(&'static str, Vec<PathBuf>); 3] {
+        let home = fsutil::home_dir();
+        let matches = |p: &PathBuf| {
+            q.is_empty() || p.to_string_lossy().to_lowercase().contains(q) || place(p, home.as_deref()).1.to_lowercase().contains(q)
+        };
+        let mut recent = vec![];
+        for path in self.panels[side].history.iter().rev() {
+            if !recent.contains(path) && !self.cfg.hotlist.contains(path) && matches(path) {
+                recent.push(path.clone());
+            }
+            if recent.len() == 6 { break; }
+        }
+        [
+            ("FAVORITOS", self.cfg.hotlist.iter().filter(|p| matches(p)).cloned().collect()),
+            ("VOLUMES", volumes().into_iter().filter(matches).collect()),
+            ("RECENTES", recent),
+        ]
+    }
+
     fn draw_sidebar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let t = self.theme;
         let (search, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
@@ -313,23 +333,7 @@ impl App {
         }
         let q = self.side_search.trim().to_lowercase();
         let home = fsutil::home_dir();
-        let matches = |p: &PathBuf| {
-            q.is_empty() || p.to_string_lossy().to_lowercase().contains(&q) || place(p, home.as_deref()).1.to_lowercase().contains(&q)
-        };
-        let mut recent: Vec<PathBuf> = vec![];
-        for path in self.panels[self.active].history.iter().rev() {
-            if !recent.contains(path) && !self.cfg.hotlist.contains(path) && matches(path) {
-                recent.push(path.clone());
-            }
-            if recent.len() == 6 {
-                break;
-            }
-        }
-        let sections = [
-            ("FAVORITOS", self.cfg.hotlist.iter().filter(|p| matches(p)).cloned().collect::<Vec<_>>()),
-            ("VOLUMES", volumes().into_iter().filter(matches).collect()),
-            ("RECENTES", recent),
-        ];
+        let sections = self.places(self.active, &q);
         let typed = crate::app::expand_tilde(self.side_search.trim());
         let typed_dir = !q.is_empty() && typed.is_absolute() && typed.is_dir();
         let mut go = None;
@@ -360,20 +364,10 @@ impl App {
                         Style::Plain,
                     )
                 {
-                    actions.push(Action::AddHotlist);
+                    actions.push(Action::AddHotlist(self.active));
                 }
                 for path in paths {
-                    let (icon, mut name) = place(path, home.as_deref());
-                    let icon = match *title {
-                        "VOLUMES" => {
-                            if path == Path::new("/") {
-                                name = "Disco local".into();
-                            }
-                            Icon::Drive
-                        }
-                        "RECENTES" => Icon::Clock,
-                        _ => icon,
-                    };
+                    let (icon, name) = section_place(path, home.as_deref(), title);
                     if side_item(ui, &t, icon, &name, &fsutil::tilde(path), *path == panel.path).clicked() {
                         go = Some(path.clone());
                     }
@@ -396,10 +390,7 @@ impl App {
         if let Some(p) = go {
             self.side_search.clear();
             ui.memory_mut(|m| m.surrender_focus(egui::Id::new(SEARCH_ID)));
-            if !self.act().chdir(p) {
-                let e = self.panels[self.active].error.take().unwrap_or_default();
-                self.message("Abrir pasta", e, true);
-            }
+            actions.push(Action::OpenPlace(self.active, p));
         }
     }
 
@@ -849,6 +840,16 @@ impl Columns {
         let perm = long.then(|| take(84.));
         let name = header.with_max_x(if brief { header.center().x } else { end });
         Self { name, size, date, perm }
+    }
+}
+
+pub(crate) fn section_place(path: &Path, home: Option<&Path>, section: &str) -> (Icon, String) {
+    let (icon, name) = place(path, home);
+    match section {
+        "VOLUMES" if path == Path::new("/") => (Icon::Drive, "Disco local".into()),
+        "VOLUMES" => (Icon::Drive, name),
+        "RECENTES" => (Icon::Clock, name),
+        _ => (icon, name),
     }
 }
 
