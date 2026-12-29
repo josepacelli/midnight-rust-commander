@@ -19,17 +19,29 @@ BIN_NAME="midnight-rust-commander"
 BUNDLE_ID="io.midnightrustcommander.app"
 VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "$APP_ROOT/Cargo.toml")"
 OUT_PKG="${1:-$APP_ROOT/Midnight Rust Commander.pkg}"
+ARCH=${2:-$(uname -m)}
+case "$ARCH" in
+    arm64) TARGET=aarch64-apple-darwin ;;
+    x86_64) TARGET=x86_64-apple-darwin ;;
+    *) echo "Arquitetura não suportada: $ARCH" >&2; exit 1 ;;
+esac
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/mrc-pkg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
 echo "==> [1/5] Compilando binário otimizado (release)..."
-(cd "$APP_ROOT" && cargo build --release)
-RELEASE_BIN="$APP_ROOT/target/release/$BIN_NAME"
+(cd "$APP_ROOT" && cargo build --release --locked)
+HOST_BIN="$APP_ROOT/target/release/$BIN_NAME"
+RELEASE_BIN="$HOST_BIN"
+if [[ $ARCH != "$(uname -m)" ]]; then
+    (cd "$APP_ROOT" && cargo build --release --locked --target "$TARGET")
+    RELEASE_BIN="$APP_ROOT/target/$TARGET/release/$BIN_NAME"
+fi
+lipo "$RELEASE_BIN" -verify_arch "$ARCH"
 
 echo "==> [2/5] Gerando ícone AppIcon.icns em alta resolução..."
 MASTER_PNG="$STAGE/icon-1024.png"
-"$RELEASE_BIN" --export-icon "$MASTER_PNG"
+"$HOST_BIN" --export-icon "$MASTER_PNG"
 
 ICONSET="$STAGE/AppIcon.iconset"
 mkdir -p "$ICONSET"
@@ -48,7 +60,7 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$RELEASE_BIN" "$APP_BUNDLE/Contents/MacOS/$BIN_NAME"
 chmod 755 "$APP_BUNDLE/Contents/MacOS/$BIN_NAME"
-bash "$SCRIPT_DIR/../7zip.sh" "mac-$(uname -m)" "$STAGE/7zip"
+bash "$SCRIPT_DIR/../7zip.sh" "mac-$ARCH" "$STAGE/7zip"
 install -m 755 "$STAGE/7zip/7zz" "$APP_BUNDLE/Contents/MacOS/7zz"
 cp "$STAGE/7zip/7zip-license.txt" "$APP_BUNDLE/Contents/Resources/"
 codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/7zz"
@@ -178,7 +190,7 @@ cat > "$DIST_XML" <<EOF
     <title>${APP_NAME}</title>
     <organization>${BUNDLE_ID}</organization>
     <domains enable_anyone="true" enable_currentUserHome="false" enable_localSystem="true"/>
-    <options customize="never" require-scripts="false" hostArchitectures="$(uname -m)"/>
+    <options customize="never" require-scripts="false" hostArchitectures="$ARCH"/>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
     <choices-outline>

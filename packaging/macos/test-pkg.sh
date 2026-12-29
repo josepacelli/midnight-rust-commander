@@ -12,7 +12,13 @@ target="/Applications/Midnight Rust Commander.app/Contents/MacOS/midnight-rust-c
 test -x "$stage/expanded/component.pkg/Payload${target#/Applications}"
 app="$stage/expanded/component.pkg/Payload/Midnight Rust Commander.app"
 test -s "$app/Contents/Resources/7zip-license.txt"
-"$app/Contents/MacOS/7zz" i | grep -i 'Rar5' >/dev/null
+arch=${2:-$(uname -m)}
+grep -q "hostArchitectures=\"$arch\"" "$stage/expanded/Distribution"
+lipo "$app/Contents/MacOS/midnight-rust-commander" -verify_arch "$arch"
+lipo "$app/Contents/MacOS/7zz" -verify_arch "$arch"
+if [[ $arch == "$(uname -m)" ]]; then
+    "$app/Contents/MacOS/7zz" i | grep -i 'Rar5' >/dev/null
+fi
 codesign --verify --deep --strict "$app"
 for install in 1 2; do
     "$script" "$1" /Applications "$volume"

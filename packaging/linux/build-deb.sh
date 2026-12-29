@@ -17,46 +17,16 @@ docker run --rm --platform "$PLATFORM" \
   -v "$ROOT":/src:ro -v "$OUT":/out \
   -v mrc-cargo-registry:/usr/local/cargo/registry \
   -v "mrc-target-$ARCH":/build/target \
-  -e ARCH="$ARCH" -e VERSION="$VERSION" \
+  -e ARCH="$ARCH" \
   rust:1-bookworm bash -euxc '
     apt-get update
     apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev dpkg-dev
     mkdir -p /build/src_copy && cd /build
     cp -r /src/Cargo.toml /src/Cargo.lock /src/src /build/src_copy/ 2>/dev/null || true
     cd /build/src_copy
-    CARGO_TARGET_DIR=/build/target cargo build --release
+    CARGO_TARGET_DIR=/build/target cargo build --release --locked
     BIN=/build/target/release/midnight-rust-commander
-    PKG=/build/pkg
-    rm -rf "$PKG"
-    install -Dm755 "$BIN" "$PKG/usr/bin/midnight-rust-commander"
     "$BIN" --export-icon /tmp/icon.png
-    install -Dm644 /tmp/icon.png "$PKG/usr/share/icons/hicolor/512x512/apps/midnight-rust-commander.png"
-    install -Dm644 /dev/stdin "$PKG/usr/share/applications/midnight-rust-commander.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Midnight Rust Commander
-Comment=Gerenciador de arquivos de dois painéis
-Exec=midnight-rust-commander
-Icon=midnight-rust-commander
-Terminal=false
-Categories=Utility;FileManager;
-DESKTOP
-    mkdir -p "$PKG/DEBIAN"
-    SIZE=$(du -sk "$PKG/usr" | cut -f1)
-    cat > "$PKG/DEBIAN/control" <<CTRL
-Package: midnight-rust-commander
-Version: $VERSION
-Section: utils
-Priority: optional
-Architecture: $ARCH
-Installed-Size: $SIZE
-Depends: libc6, libxkbcommon0, libgl1, openssh-client
-Recommends: libwayland-client0, libxkbcommon-x11-0, unrar | 7zip-rar | p7zip-rar
-Maintainer: Jose Pacelli <josepacelli@gmail.com>
-Description: Midnight Rust Commander
- Gerenciador de arquivos gráfico de dois painéis (estilo Midnight Commander),
- escrito em Rust com egui.
-CTRL
-    dpkg-deb --root-owner-group --build "$PKG" "/out/midnight-rust-commander_${VERSION}_${ARCH}.deb"
+    bash /src/packaging/linux/package.sh "$ARCH" "$BIN" /tmp/icon.png /out
   '
 echo "Gerado: $OUT/midnight-rust-commander_${VERSION}_${ARCH}.deb"

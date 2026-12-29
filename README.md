@@ -27,6 +27,8 @@ Todos os artefatos gerados ficam em `packaging/output/`:
 
 Os pacotes do Linux e do Windows usam Docker; o nome dos arquivos leva a versão do `Cargo.toml`.
 
+No GitHub Actions, **Build packages** testa e compila em três runners, um por sistema. Cada runner gera as duas arquiteturas em sequência: macOS Intel e Apple Silicon, Linux amd64 e arm64, Windows ARM64 e x64. O Windows testa a instalação e a remoção dos dois MSI. A publicação só começa depois que os três builds terminam e exige os oito arquivos.
+
 Nova versão: em **Actions → Nova versão → Run workflow**, escolha `patch`, `minor` ou `major`. O workflow incrementa o `Cargo.toml`/`Cargo.lock`, commita na `main`, cria a tag `v<versão>`, gera os pacotes e publica a release. Pushes na `main` e execuções manuais de **Build packages** só geram artifacts.
 
 Como instalar:

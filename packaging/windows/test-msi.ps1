@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $msi = (Resolve-Path "dist/midnight-rust-commander_windows-$Arch-*.msi").Path
 $app = Join-Path $env:ProgramFiles 'Midnight Rust Commander'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Midnight Rust Commander.lnk'
-$icon = Join-Path $env:RUNNER_TEMP 'mrc-test.png'
+$icon = Join-Path $env:RUNNER_TEMP "mrc-test-$Arch.png"
 
 function Invoke-Installer($action) {
     $process = Start-Process msiexec.exe -ArgumentList "$action `"$msi`" /qn /norestart" -PassThru -Wait
