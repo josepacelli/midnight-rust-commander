@@ -3,7 +3,7 @@
   <Product Id="*" Name="Midnight Rust Commander" Manufacturer="Jose Pacelli"
            Language="1033" Version="$(var.Version)" UpgradeCode="B7B982EA-411A-4C51-B70F-606510D5D50A">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
-    <MajorUpgrade DowngradeErrorMessage="Uma versão mais recente já está instalada." />
+    <MajorUpgrade DowngradeErrorMessage="Use um instalador do Midnight Rust Commander igual ou mais recente que o aplicativo instalado." />
     <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
