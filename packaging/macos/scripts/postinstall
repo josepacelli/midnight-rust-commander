@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+# O terceiro argumento do Installer é o volume de destino.
+bin="${3%/}/usr/local/bin"
+command=midnight-rust-commander
+target="/Applications/Midnight Rust Commander.app/Contents/MacOS/$command"
+link="$bin/$command"
+
+mkdir -p "$bin"
+if [ -e "$link" ] || [ -L "$link" ]; then
+    echo "Mantendo o comando existente em $link."
+    exit 0
+fi
+ln -s "$target" "$link"

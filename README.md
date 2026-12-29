@@ -35,32 +35,40 @@ Como instalar:
 - **Linux:** `sudo apt install ./midnight-rust-commander_<versão>_amd64.deb`
 - **Windows:** extraia o `.zip` e execute o `midnight-rust-commander.exe`. O `.exe` não é assinado: se o SmartScreen avisar, clique em **Mais informações → Executar assim mesmo**.
 
+### Abrir pelo Terminal no macOS
+
+A partir da versão `0.1.7`, o `.pkg` cria o link `/usr/local/bin/midnight-rust-commander` para o executável em `/Applications/Midnight Rust Commander.app`. Se já existir um arquivo ou link nesse caminho, o instalador o preserva.
+
+```sh
+midnight-rust-commander ~/Downloads ~/Documents
+```
+
 ### Se o macOS bloquear a abertura
 
 O Gatekeeper pode bloquear o instalador ou o app por falta de assinatura. Só prossiga se você confirmou a origem do arquivo nas [releases oficiais](https://github.com/josepacelli/midnight-rust-commander/releases) ou gerou o pacote localmente. Se o macOS indicar malware ou arquivo danificado, interrompa a instalação.
 
 Após tentar abrir o arquivo, vá a **Ajustes do Sistema → Privacidade e Segurança**. Localize o aviso sobre o Midnight Rust Commander e clique em **Abrir mesmo assim**.
 
-Como alternativa para o `.pkg`, abra o **Terminal**. O exemplo usa a versão `0.1.6` para Apple Silicon em `~/Downloads`. Ajuste o nome conforme o arquivo baixado (em Macs Intel, troque `arm64` por `intel`).
+Como alternativa para o `.pkg`, abra o **Terminal**. O exemplo usa a versão `0.1.7` para Apple Silicon em `~/Downloads`. Ajuste o nome conforme o arquivo baixado (em Macs Intel, troque `arm64` por `intel`).
 
 1. Remova o atributo de quarentena apenas desse instalador:
    ```sh
-   xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.6-arm64.pkg
+   xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.7-arm64.pkg
    ```
 2. Liste os atributos e confirme que `com.apple.quarantine` não aparece:
    ```sh
-   xattr -l ~/Downloads/Midnight-Rust-Commander-0.1.6-arm64.pkg
+   xattr -l ~/Downloads/Midnight-Rust-Commander-0.1.7-arm64.pkg
    ```
 3. Abra o instalador:
    ```sh
-   open ~/Downloads/Midnight-Rust-Commander-0.1.6-arm64.pkg
+   open ~/Downloads/Midnight-Rust-Commander-0.1.7-arm64.pkg
    ```
 
 **Comando único** para remover a quarentena e abrir o instalador se a remoção funcionar:
 
 ```sh
-xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.6-arm64.pkg && \
-open ~/Downloads/Midnight-Rust-Commander-0.1.6-arm64.pkg
+xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.1.7-arm64.pkg && \
+open ~/Downloads/Midnight-Rust-Commander-0.1.7-arm64.pkg
 ```
 
 ## Funcionalidades principais

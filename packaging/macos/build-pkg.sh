@@ -101,6 +101,7 @@ COMP_PKG="$STAGE/component.pkg"
 pkgbuild \
     --root "$PAYLOAD_DIR" \
     --component-plist "$COMP_PLIST" \
+    --scripts "$SCRIPT_DIR/scripts" \
     --install-location "/Applications" \
     --identifier "$BUNDLE_ID" \
     --version "$VERSION" \
@@ -161,6 +162,7 @@ cat > "$RES_DIR/conclusion.html" <<EOF
   <h1>Instalação concluída</h1>
   <p>O <strong>${APP_NAME}</strong> foi instalado em <strong>/Applications/${APP_NAME}.app</strong>.</p>
   <p>Você já pode abri-lo pelo Launchpad, Spotlight ou diretamente na pasta Aplicativos.</p>
+  <p>No Terminal, execute <code>${BIN_NAME}</code>. O instalador preserva comandos existentes em <code>/usr/local/bin</code>.</p>
 </body>
 </html>
 EOF
