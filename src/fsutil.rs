@@ -644,8 +644,8 @@ pub fn file_kind(e: &Entry) -> FileKind {
     }
     let ext = e.ext();
     match ext.as_str() {
-        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" | "dmg" | "pkg" | "deb" | "rpm"
-        | "jar" | "iso" => FileKind::Archive,
+        "zip" | "jar" | "tar" | "gz" | "gzip" | "tgz" | "bz2" | "tbz" | "tbz2" | "xz" | "txz" | "7z" | "rar" | "zst" | "dmg" | "pkg" | "deb" | "rpm"
+        | "iso" => FileKind::Archive,
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tiff" | "webp" | "heic" | "svg" | "ico" | "mp3" | "wav"
         | "flac" | "aac" | "ogg" | "m4a" | "mp4" | "mov" | "mkv" | "avi" | "webm" => FileKind::Media,
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "rtf" | "pages"

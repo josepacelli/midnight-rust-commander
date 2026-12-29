@@ -63,7 +63,7 @@ jobs:
       - name: Dependências e compilador ARM64
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev dpkg-dev unrar gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev dpkg-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           rustup target add aarch64-unknown-linux-gnu
       - run: cargo test --release --locked
       - name: Gerar DEB amd64
@@ -95,7 +95,7 @@ jobs:
           set -euo pipefail
           curl -fsSL --retry 3 https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -o wix.zip
           echo '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31  wix.zip' | sha256sum -c -
-          7z x -owix wix.zip
+          pwsh -NoProfile -Command 'Expand-Archive -Path wix.zip -DestinationPath wix -ErrorAction Stop'
           export PATH="$PWD/wix:$PATH"
           mkdir -p dist
           version=$(awk -F'"' '/^version *= *"/ {print $2; exit}' Cargo.toml)

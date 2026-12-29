@@ -1,7 +1,7 @@
 //! Janelas de diálogo: confirmações, copiar/mover, criar pasta, buscar arquivo,
 //! favoritos, históricos, permissões, menu do usuário, configuração e progresso.
 
-use crate::app::{App, FindDialog, Modal, Screen};
+use crate::app::{Action, App, FindDialog, Modal, Screen};
 use crate::config::{UserMenuItem, default_user_menu};
 use crate::fsutil;
 use crate::jobs::{self, Control, ConflictAnswer, OpKind, Overwrite};
@@ -62,8 +62,8 @@ MOUSE
   podem ser soltos num painel.
 
 COMPACTAR
-  Ctrl+Z                       compactar seleção em ZIP (ou TAR.GZ)
-  Ctrl+Shift+Z                 extrair .zip / .tar / .tar.gz / .tgz
+  Ctrl+Z                       compactar em ZIP, 7Z, TAR, TAR.GZ, TAR.XZ, TAR.BZ2 ou GZIP
+  Ctrl+Shift+Z                 extrair ZIP, JAR, RAR, 7Z, TAR e GZIP
   Na janela de copiar/mover/compactar: Alt+D destino, Alt+1/Alt+2 pasta
   deste/do outro painel, Alt+B iniciar em segundo plano.
   Durante a operação: Espaço pausa, Alt+P pula, Alt+B segundo plano
@@ -600,10 +600,7 @@ impl App {
                         } else {
                             crate::app::expand_tilde(path.trim())
                         };
-                        if !self.act().chdir(p) {
-                            let e = self.panels[self.active].error.take().unwrap_or_default();
-                            self.message("Ir para pasta", e, true);
-                        }
+                        self.open_place(self.active, p);
                         false
                     }
                     Some(false) => false,
@@ -668,7 +665,7 @@ impl App {
                             ("Tudo (*)", "*"),
                             ("Imagens", "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg;*.bmp;*.heic;*.ico"),
                             ("Documentos", "*.pdf;*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx;*.txt;*.md;*.rtf;*.csv"),
-                            ("Compactados", "*.zip;*.tar;*.gz;*.tgz;*.7z;*.rar;*.bz2;*.xz;*.dmg;*.pkg"),
+                            ("Compactados", "*.zip;*.jar;*.tar;*.gz;*.gzip;*.tgz;*.7z;*.rar;*.bz2;*.tbz;*.tbz2;*.xz;*.txz;*.dmg;*.pkg"),
                             ("Áudio / Vídeo", "*.mp3;*.wav;*.m4a;*.flac;*.ogg;*.mp4;*.mov;*.mkv;*.avi;*.webm"),
                             ("Código", "*.rs;*.swift;*.py;*.js;*.ts;*.tsx;*.go;*.c;*.cpp;*.h;*.java;*.json;*.toml;*.yaml;*.yml;*.html;*.css;*.sh"),
                         ];
@@ -961,12 +958,30 @@ impl App {
                 }
             }
             Modal::UserMenu { sel, editing } => self.draw_user_menu(ctx, sel, editing, enter, esc),
+            Modal::ArchiveLoad { rx, cancel } => {
+                match rx.try_recv() {
+                    Ok(result) => { self.finish_archive_load(result); return false; }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.message("Arquivo compactado", "Leitura interrompida", true);
+                        return false;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+                let stop = self.show(ctx, "archive_load", false, 340., |ui| {
+                    ui.horizontal(|ui| { ui.spinner(); ui.label("Lendo arquivo compactado…"); });
+                    ui.button(b("Cancelar")).clicked()
+                });
+                if esc || stop { cancel.store(true, std::sync::atomic::Ordering::Relaxed); }
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                !esc && !stop
+            }
             Modal::Compress { items, name, dest, format } => {
                 let title = format!("Compactar {}", describe(items));
                 let origin = origin_label(items, None);
+                let other = &self.panels[self.other()];
                 let shortcuts = [
                     items.first().and_then(|p| p.parent()).map(|p| p.to_string_lossy().to_string()),
-                    Some(self.panels[self.other()].path.to_string_lossy().to_string()),
+                    (!other.is_remote() && other.archive.is_none()).then(|| other.path.to_string_lossy().to_string()),
                 ];
                 let focus_dest = alt_key(ctx, Key::D);
                 let mut bg = self.start_bg ^ alt_key(ctx, Key::B);
@@ -986,15 +1001,17 @@ impl App {
                         st.store(ui.ctx(), r.id);
                     }
                     let mut busy = false;
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Formato:");
                         let before = *format;
-                        ui.scope(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            for (f, label) in [(jobs::ArchiveFormat::Zip, "  ZIP  "), (jobs::ArchiveFormat::TarGz, "  TAR.GZ  ")] {
+                        for f in jobs::ArchiveFormat::WRITABLE {
+                            let gzip = f == jobs::ArchiveFormat::Gzip;
+                            let label = if gzip { "GZIP".into() } else { f.ext()[1..].to_ascii_uppercase() };
+                            let enabled = !gzip || (items.len() == 1 && items[0].is_file());
+                            ui.add_enabled_ui(enabled, |ui| {
                                 busy |= ui.selectable_value(format, f, label).has_focus();
-                            }
-                        });
+                            }).response.on_disabled_hover_text("GZIP aceita só um arquivo. Para pastas, use TAR.GZ.");
+                        }
                         if *format != before {
                             let stem = jobs::archive_stem(name);
                             *name = format!("{stem}{}", format.ext());
@@ -1017,7 +1034,7 @@ impl App {
                         if nm.is_empty() {
                             return false;
                         }
-                        if !nm.to_lowercase().ends_with(format.ext()) {
+                        if !nm.to_lowercase().ends_with(format.ext()) && jobs::archive_kind(&nm) != Some(*format) {
                             nm.push_str(format.ext());
                         }
                         let dir = crate::app::expand_tilde(dest.trim());
@@ -1044,7 +1061,7 @@ impl App {
                 }
                 let name = archive.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
                 let here = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-                let other = self.panels[self.other()].path.clone();
+                let other = &self.panels[self.other()];
                 let stem = jobs::archive_stem(&name);
                 self.show(ctx, "extract", false, 600.0, |ui| {
                     Self::title(ui, "Extrair");
@@ -1060,8 +1077,8 @@ impl App {
                         if ui.small_button("Aqui mesmo").clicked() {
                             *dest = here.to_string_lossy().to_string();
                         }
-                        if ui.small_button("Pasta do outro painel").clicked() {
-                            *dest = other.to_string_lossy().to_string();
+                        if !other.is_remote() && other.archive.is_none() && ui.small_button("Pasta do outro painel").clicked() {
+                            *dest = other.path.to_string_lossy().to_string();
                         }
                     });
                     ui.label("Se o arquivo já existir:");
@@ -1649,8 +1666,17 @@ impl App {
             self.cfg.user_menu = default_user_menu();
         }
         if let Some(i) = run {
-            let cmd = self.expand_macros(&items[i].command);
-            self.run_command(ctx, cmd);
+            match items[i].command.as_str() {
+                ":extrair" => self.run_action(ctx, Action::Extract),
+                ":zip" | ":tar.gz" => {
+                    self.run_action(ctx, Action::Compress);
+                    if items[i].command == ":tar.gz" && let Modal::Compress { name, format, .. } = &mut self.modal {
+                        *format = jobs::ArchiveFormat::TarGz;
+                        *name = format!("{}{}", jobs::archive_stem(name), format.ext());
+                    }
+                }
+                command => self.run_command(ctx, self.expand_macros(command)),
+            }
             return false;
         }
         !close
@@ -1820,7 +1846,8 @@ impl App {
         };
         let control = job.control;
         let paused = job.is_paused();
-        let can_control = matches!(control, Control::Files | Control::Items);
+        let can_control = control != Control::Fixed;
+        let can_skip = matches!(control, Control::Files | Control::Items);
         let secs = job.active_time().as_secs_f64().max(0.001);
         let speed = db as f64 / secs;
         let has_sample = control != Control::Items || fdone > 0;
@@ -1830,18 +1857,13 @@ impl App {
         // as teclas são consumidas antes dos botões para não acionar o que tiver foco
         let space = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space));
         let mut pause_toggle = can_control && space;
-        let mut skip = alt_key(ctx, Key::P) && can_control;
+        let mut skip = alt_key(ctx, Key::P) && can_skip;
         let mut to_bg = alt_key(ctx, Key::B);
         let mut ask_cancel = ctx.input(|i| i.key_pressed(Key::Escape));
         self.show(ctx, "job", false, 640.0, |ui| {
             Self::title(ui, if paused { format!("{title} (pausado)") } else { title.clone() }.as_str());
             if counting {
                 ui.label("Contando arquivos…");
-            } else if control == Control::Opaque {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("O tar não informa o andamento. O cancelamento só vale quando ele terminar.");
-                });
             } else {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(progress_percent(frac, control, df == tf && tf > 0)).size(30.0).strong());
@@ -1878,7 +1900,7 @@ impl App {
                     if ui.button(b(if paused { "Continuar" } else { "Pausar" })).on_hover_text("Espaço").clicked() {
                         pause_toggle = true;
                     }
-                    if ui.button(b(skip_label)).on_hover_text("Alt+P").clicked() {
+                    if can_skip && ui.button(b(skip_label)).on_hover_text("Alt+P").clicked() {
                         skip = true;
                     }
                 }
@@ -1889,7 +1911,7 @@ impl App {
                     ask_cancel = true;
                 }
             });
-            let keys = if can_control { "Espaço pausa · Alt+P pula · " } else { "" };
+            let keys = if can_skip { "Espaço pausa · Alt+P pula · " } else if can_control { "Espaço pausa · " } else { "" };
             ui.label(RichText::new(format!("{keys}Alt+B segundo plano · Esc cancela")).small());
         });
         if skip {
@@ -1921,7 +1943,6 @@ impl App {
         };
         let frac = if tb > 0 { db as f32 / tb as f32 } else { df as f32 / tf.max(1) as f32 };
         let paused = job.is_paused();
-        let opaque = job.control == Control::Opaque;
         let screen = ctx.content_rect();
         // só nos painéis: no editor o Option+B do macOS digitaria um caractere
         let mut show = matches!(self.screen, Screen::Panels) && self.modal.is_none() && self.menu.is_none() && alt_key(ctx, Key::B);
@@ -1933,8 +1954,8 @@ impl App {
                 self.dialog_frame(false).show(ui, |ui| {
                     ui.set_width(280.0);
                     ui.label(RichText::new(if paused { format!("{title} (pausado)") } else { title }).strong());
-                    let bar = if opaque { "em andamento".to_string() } else { format!("{}  ·  {df}/{tf}", progress_percent(frac, job.control, df == tf && tf > 0)) };
-                    ui.add(egui::ProgressBar::new(if opaque { 0.0 } else { frac }).text(bar));
+                    let bar = format!("{}  ·  {df}/{tf}", progress_percent(frac, job.control, df == tf && tf > 0));
+                    ui.add(egui::ProgressBar::new(frac).text(bar));
                     ui.horizontal(|ui| {
                         if ui.button(b("Mostrar (Alt+B)")).clicked() {
                             show = true;

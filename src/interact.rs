@@ -152,7 +152,7 @@ impl App {
         }
         item(ui, "Apagar...", "F8", Action::Delete);
         ui.separator();
-        item(ui, "Compactar em ZIP...", "Ctrl+Z", Action::Compress);
+        item(ui, "Compactar...", "Ctrl+Z", Action::Compress);
         if let Some(e) = &cur {
             if !e.is_dir && jobs::archive_kind(&e.name).is_some() {
                 item(ui, "Extrair...", "Ctrl+Shift+Z", Action::Extract);

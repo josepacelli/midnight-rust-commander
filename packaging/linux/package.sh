@@ -33,7 +33,7 @@ Priority: optional
 Architecture: $ARCH
 Installed-Size: $SIZE
 Depends: libc6, libxkbcommon0, libgl1, openssh-client
-Recommends: libwayland-client0, libxkbcommon-x11-0, unrar | 7zip-rar | p7zip-rar
+Recommends: libwayland-client0, libxkbcommon-x11-0
 Maintainer: Jose Pacelli <josepacelli@gmail.com>
 Description: Midnight Rust Commander
  Gerenciador de arquivos gráfico de dois painéis (estilo Midnight Commander),

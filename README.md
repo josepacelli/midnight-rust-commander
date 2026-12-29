@@ -35,10 +35,9 @@ Como instalar:
 
 - **macOS:** escolha `arm64` (Apple Silicon) ou `intel` (Mac Intel). Abra o `.pkg`, siga o instalador e abra **Midnight Rust Commander** na pasta **Aplicativos**.
 - **Linux:** `sudo apt install ./midnight-rust-commander_<versão>_amd64.deb`
-  O APT instala por padrão uma das opções para RAR (`unrar`, `7zip-rar` ou `p7zip-rar`) se disponível nos repositórios habilitados. Pode ser necessário habilitar `non-free` no Debian ou `multiverse` no Ubuntu. ZIP funciona sem pacotes extras.
 - **Windows:** execute o `.msi` da sua arquitetura para instalar em Arquivos de Programas e criar o atalho no menu Iniciar. Para uso portátil, extraia todo o `.zip` e execute `midnight-rust-commander.exe`. Os pacotes não têm assinatura digital.
 
-Os pacotes do macOS e Windows incluem o [7-Zip](https://www.7-zip.org/) para ler RAR, com licença em `7zip-license.txt`. A construção baixa os binários oficiais e verifica o SHA-256. Não é preciso instalar o 7-Zip separadamente.
+A partir da versão 1.0.0, a leitura e a compactação usam bibliotecas Rust. Não é preciso instalar `tar`, `gzip`, `7z` ou `unrar` para essas operações.
 
 ### Abrir pelo Terminal no macOS
 
@@ -54,26 +53,26 @@ O Gatekeeper pode bloquear o instalador ou o app por falta de assinatura. Só pr
 
 Após tentar abrir o arquivo, vá a **Ajustes do Sistema → Privacidade e Segurança**. Localize o aviso sobre o Midnight Rust Commander e clique em **Abrir mesmo assim**.
 
-Como alternativa para o `.pkg`, abra o **Terminal**. O exemplo usa a versão `0.2.0` para Apple Silicon em `~/Downloads`. Ajuste o nome conforme o arquivo baixado (em Macs Intel, troque `arm64` por `intel`).
+Como alternativa para o `.pkg`, abra o **Terminal**. O exemplo usa a versão `1.0.0` para Apple Silicon em `~/Downloads`. Ajuste o nome conforme o arquivo baixado (em Macs Intel, troque `arm64` por `intel`).
 
 1. Remova o atributo de quarentena apenas desse instalador:
    ```sh
-   xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg
+   xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-1.0.0-arm64.pkg
    ```
 2. Liste os atributos e confirme que `com.apple.quarantine` não aparece:
    ```sh
-   xattr -l ~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg
+   xattr -l ~/Downloads/Midnight-Rust-Commander-1.0.0-arm64.pkg
    ```
 3. Abra o instalador:
    ```sh
-   open ~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg
+   open ~/Downloads/Midnight-Rust-Commander-1.0.0-arm64.pkg
    ```
 
 **Comando único** para remover a quarentena e abrir o instalador se a remoção funcionar:
 
 ```sh
-xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg && \
-open ~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg
+xattr -d com.apple.quarantine ~/Downloads/Midnight-Rust-Commander-1.0.0-arm64.pkg && \
+open ~/Downloads/Midnight-Rust-Commander-1.0.0-arm64.pkg
 ```
 
 ## Funcionalidades principais
@@ -92,8 +91,9 @@ open ~/Downloads/Midnight-Rust-Commander-0.2.0-arm64.pkg
 - **Cópia e movimentação com diálogo detalhado**: barras de progresso do arquivo atual e do total, velocidade, tempo estimado, pausar/continuar, pular arquivo e enviar para segundo plano.
 - **Arrastar e soltar (Drag & Drop)** entre o painel da esquerda e o da direita (nos dois sentidos) e recebendo itens externos; segure `Shift` ao soltar para mover.
 - **Menu de contexto com botão direito** em todas as linhas dos painéis.
-- **Compactação e extração** de arquivos `ZIP` e `TAR.GZ` (`Ctrl+Z` / `Ctrl+Shift+Z`).
-- **Navegação em `ZIP` e `RAR`** como pastas, somente leitura: `Enter` entra, `F3` vê (até 16 MiB), `F5` extrai só o selecionado, `Ctrl+F` busca por nome. Fora dos pacotes de macOS e Windows, RAR exige `unrar` ou 7-Zip (`7z`/`7zz`) com suporte a RAR.
+- **Compactação (`Ctrl+Z`)** em ZIP, 7Z, TAR, TAR.GZ, TAR.XZ e TAR.BZ2. GZIP avulso comprime um único arquivo. Use `Ctrl+Shift+Z` para extrair.
+- **Navegação em compactados locais**: ZIP, JAR, RAR, 7Z, TAR e suas variantes acima, inclusive `.tar.gzip`, `.tgz`, `.txz`, `.tbz` e `.tbz2`. `Enter` entra, `F3` visualiza até 16 MiB, `F5` extrai a seleção e `Ctrl+F` busca por nome. A navegação é somente leitura. Arquivos com senha e RAR divididos em volumes não são suportados.
+- **Arquivos grandes**: a leitura de TAR comprimido é sequencial, então abrir o índice ou alcançar um item no fim pode demorar. A compactação e a extração permitem pausar ou cancelar. Links e caminhos inseguros não são extraídos.
 - **Conexão remota SCP / SSH** estilo WinSCP (`Cmd/Ctrl+K` ou botão `SSH` no painel): leitura automática do `~/.ssh/config`, perfis salvos, autenticação por chave ou senha, navegação remota, edição e transferência entre máquina local e servidor.
 - **Ferramentas extras**: busca de arquivos, pastas favoritas, comparação de pastas, alteração de permissões (`chmod`), links simbólicos e linha de comando integrada com histórico.
 

@@ -994,32 +994,150 @@ fn rar5(name: &str, data: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn rar_lista_le_e_extrai_com_ferramenta_externa() {
+fn rar_lista_le_e_extrai_sem_ferramenta_externa() {
     let base = tmp("rar");
     let rar = base.join("p.rar");
     fs::write(&rar, rar5("pasta/ação.txt", b"conteudo rar")).unwrap();
-    let arc = match crate::archive::Archive::open(&rar) {
-        Ok(a) => std::sync::Arc::new(a),
-        Err(e) if e.contains("instale") => return, // máquina sem unrar/7-Zip
-        Err(e) => panic!("{e}"),
-    };
+    let arc = std::sync::Arc::new(crate::archive::Archive::open(&rar).unwrap());
     assert!(arc.is_dir("pasta"));
     assert_eq!(arc.read_head("pasta/ação.txt", 100).unwrap(), b"conteudo rar");
     assert_eq!(arc.read_head("pasta/ação.txt", 4).unwrap(), b"cont");
     let job = jobs::start_archive_copy(arc, vec![rar.join("pasta")], base.join("copia"), Overwrite::All, egui::Context::default());
     assert!(wait(&job).is_empty());
     assert_eq!(fs::read(base.join("copia/ação.txt")).unwrap(), b"conteudo rar");
+    let all = jobs::start_extract(base.join("p.rar"), base.join("tudo"), Overwrite::All, egui::Context::default());
+    assert!(wait(&all).is_empty());
+    assert_eq!(fs::read(base.join("tudo/pasta/ação.txt")).unwrap(), b"conteudo rar");
     fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
-fn listagens_externas_de_rar() {
-    let unrar = "Archive: x.rar\n\n        Name: d/a b.txt\n        Type: File\n        Size: 7\n       mtime: 2024-01-02 03:04:05,000000000\n\n        Name: l\n        Type: Unix symbolic link\n";
-    let v = crate::archive::parse_unrar(unrar);
-    assert_eq!((v[0].0.as_str(), v[0].1.size, v[0].1.is_link, v[0].1.modified.is_some()), ("d/a b.txt", 7, false, true));
-    assert!(v[1].1.is_link);
-    let seven = "Path = x.rar\nType = Rar5\n\n----------\nPath = d\nFolder = +\nSize = 0\n\nPath = d/a\nFolder = -\nSize = 3\nSymbolic Link = \n";
-    let v = crate::archive::parse_7z(seven);
-    assert_eq!(v.len(), 2);
-    assert!(v[0].1.is_dir && !v[1].1.is_link && v[1].1.size == 3);
+fn jar_extrai_arquivos_validos_e_recusa_caminhos_inseguros() {
+    let base = tmp("jar");
+    let file = base.join("app.JAR");
+    write_zip(&file, &[("META-INF/MANIFEST.MF", b"versao"), ("../fora.txt", b"nao")]);
+    assert!(crate::archive::is_archive_name(&file));
+    let mut p = Panel::new(base.clone());
+    assert!(p.chdir(file.join("META-INF")));
+    let job = jobs::start_extract(file, base.join("saida"), Overwrite::All, egui::Context::default());
+    let errors = wait(&job);
+    assert!(errors.iter().any(|s| s.contains("caminho inválido")));
+    assert_eq!(fs::read(base.join("saida/META-INF/MANIFEST.MF")).unwrap(), b"versao");
+    assert!(!base.join("fora.txt").exists());
+    assert!(!base.join("saida/atalho").exists());
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn compactados_nativos_navegam_e_extraem() {
+    use jobs::ArchiveFormat;
+    let base = tmp("arquivos-nativos");
+    let src = base.join("docs");
+    fs::create_dir_all(src.join("vazia")).unwrap();
+    fs::write(src.join("ação.txt"), "exemplo").unwrap();
+    fs::write(src.join("zero"), []).unwrap();
+    fs::write(src.join("b.bin"), vec![5; 100_000]).unwrap();
+    let ctx = egui::Context::default();
+    for format in ArchiveFormat::WRITABLE {
+        let single = format == ArchiveFormat::Gzip;
+        let input = if single { src.join("ação.txt") } else { src.clone() };
+        let path = base.join(format!("dados{}", format.ext()));
+        let pack = jobs::start_compress(vec![input], path.clone(), format, ctx.clone());
+        assert_eq!(wait(&pack), Vec::<String>::new(), "{format:?}");
+        let p = pack.progress.lock().unwrap();
+        assert_eq!(p.done_bytes, p.total_bytes, "{format:?}");
+        let dir = base.join(format!("saida-{format:?}"));
+        if !single {
+            let mut panel = Panel::new(base.clone());
+            assert!(panel.chdir(path.join("docs")), "{format:?}: {:?}", panel.error);
+            let arc = panel.archive.clone().unwrap();
+            assert_eq!(arc.read_head("docs/ação.txt", 3).unwrap(), b"exe");
+            assert!(arc.is_dir("docs/vazia"));
+            let copy = jobs::start_archive_copy(arc, vec![path.join("docs/ação.txt")], dir.clone(), Overwrite::All, ctx.clone());
+            assert_eq!(wait(&copy), Vec::<String>::new(), "{format:?}");
+            assert_eq!(fs::read(&dir).unwrap(), b"exemplo");
+            fs::remove_file(&dir).unwrap();
+        }
+        let unpack = jobs::start_extract(path, dir.clone(), Overwrite::All, ctx.clone());
+        assert_eq!(wait(&unpack), Vec::<String>::new(), "{format:?}");
+        let file = if single { "dados" } else { "docs/ação.txt" };
+        assert_eq!(fs::read(dir.join(file)).unwrap(), b"exemplo");
+        if !single {
+            assert_eq!(fs::read(dir.join("docs/b.bin")).unwrap(), vec![5; 100_000]);
+            assert!(dir.join("docs/vazia").is_dir());
+            assert_eq!(fs::metadata(dir.join("docs/zero")).unwrap().len(), 0);
+        }
+    }
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn tar_gzip_corrompido_nao_substitui_arquivo_e_cancelamento_remove_parcial() {
+    use std::sync::atomic::Ordering;
+    let root = tmp("tar-crc");
+    let src = root.join("texto.txt");
+    let archive = root.join("p.tar.gzip");
+    let ctx = egui::Context::default();
+    fs::write(&src, vec![4u8; 2_000_000]).unwrap();
+    let pack = || jobs::start_compress(vec![src.clone()], archive.clone(), jobs::ArchiveFormat::TarGz, ctx.clone());
+    let mut cancelled = pack();
+    cancelled.set_paused(true);
+    cancelled.cancel.store(true, Ordering::Relaxed);
+    assert!(wait(&cancelled).is_empty());
+    assert!(!archive.exists());
+    assert!(wait(&pack()).is_empty());
+    let mut data = fs::read(&archive).unwrap();
+    let crc = data.len() - 8;
+    data[crc] ^= 1;
+    fs::write(&archive, data).unwrap();
+    fs::write(&src, "original").unwrap();
+    let job = jobs::start_extract(archive, root.clone(), Overwrite::All, ctx);
+    assert!(!wait(&job).is_empty());
+    assert_eq!(fs::read(src).unwrap(), b"original");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn tar_abre_e_visualiza_em_segundo_plano() {
+    use crate::app::{App, Modal, Screen};
+    let base = tmp("tar-app");
+    let input = base.join("dado.txt");
+    fs::write(&input, b"exemplo").unwrap();
+    let ctx = egui::Context::default();
+    let job = jobs::start_compress(vec![input], base.join("p.tgz"), jobs::ArchiveFormat::TarGz, ctx.clone());
+    assert!(wait(&job).is_empty());
+    let mut app = App::with_ctx(&ctx, Some(base.join("x.png")));
+    app.panels[0] = Panel::new(base.clone());
+    for name in ["p.tgz", "dado.txt"] {
+        app.panels[0].select_name(name);
+        app.enter_current();
+        assert!(matches!(app.modal, Modal::ArchiveLoad { .. }));
+        for _ in 0..100 {
+            ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)).textures_delta.clear();
+            if app.modal.is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.modal.is_none());
+    }
+    let Screen::Viewer(v) = app.screen else { panic!("F3/Enter não abriu o visualizador") };
+    assert_eq!(v.data, b"exemplo");
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn compactacao_recusa_gzip_de_pasta_e_preserva_destino() {
+    use jobs::ArchiveFormat::*;
+    let base = tmp("compactar-invalido");
+    let ctx = egui::Context::default();
+    let out = base.join("exemplo.gz");
+    assert!(!wait(&jobs::start_compress(vec![base.clone()], out.clone(), Gzip, ctx.clone())).is_empty());
+    assert!(!out.exists());
+    fs::write(&out, "original").unwrap();
+    assert!(!wait(&jobs::start_compress(vec![base.clone()], out.clone(), TarGz, ctx)).is_empty());
+    assert_eq!(fs::read(out).unwrap(), b"original");
+    for name in ["Pasta.TAR.GZIP", "Pasta.tgz", "Pasta.tar.gz"] {
+        assert_eq!(jobs::archive_kind(name), Some(TarGz));
+        assert_eq!(jobs::archive_stem(name), "Pasta");
+    }
+    fs::remove_dir_all(base).unwrap();
 }

@@ -16,8 +16,6 @@ try {
     $exe = Join-Path $app 'midnight-rust-commander.exe'
     $process = Start-Process $exe -ArgumentList "--export-icon `"$icon`"" -PassThru -Wait
     if ($process.ExitCode -ne 0 -or !(Test-Path $icon)) { throw 'Falha ao executar o aplicativo instalado' }
-    $formats = & (Join-Path $app '7z.exe') i
-    if ($LASTEXITCODE -ne 0 -or !($formats -match 'Rar5')) { throw '7-Zip sem suporte a RAR5' }
 } finally {
     Invoke-Installer '/x'
 }

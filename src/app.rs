@@ -158,6 +158,11 @@ pub struct SshConnectDialog {
     >,
 }
 
+pub enum ArchiveResult {
+    Folder(usize, PathBuf, Arc<archive::Archive>),
+    Preview(PathBuf, Vec<u8>, u64),
+}
+
 pub enum Modal {
     None,
     Help,
@@ -191,6 +196,7 @@ pub enum Modal {
     Config,
     Compress { items: Vec<PathBuf>, name: String, dest: String, format: jobs::ArchiveFormat },
     Extract { archive: PathBuf, dest: String, mode: Overwrite },
+    ArchiveLoad { rx: std::sync::mpsc::Receiver<Result<ArchiveResult, String>>, cancel: Arc<AtomicBool> },
     SshConnect(Box<SshConnectDialog>),
 }
 
@@ -431,18 +437,7 @@ impl App {
             return;
         }
         match a {
-            Action::OpenPlace(side, path) => {
-                let panel = &mut self.panels[side];
-                if panel.chdir(path) {
-                    self.active = side;
-                    if matches!(panel.mode, ListMode::QuickView | ListMode::Info) {
-                        panel.mode = ListMode::Full;
-                    }
-                } else {
-                    let err = panel.error.take().unwrap_or_default();
-                    self.message("Abrir pasta", err, true);
-                }
-            }
+            Action::OpenPlace(side, path) => self.open_place(side, path),
             Action::Help => self.open_modal(Modal::Help),
             Action::About => self.open_modal(Modal::About),
             Action::CheckUpdates => self.start_update_check(true),
@@ -655,6 +650,10 @@ impl App {
             Action::SelectAll => self.act().mark_all(),
             Action::UnselectAll => self.act().marked.clear(),
             Action::Compress => {
+                if self.panels[self.active].is_remote() {
+                    self.message("Compactar", "Copie os itens para uma pasta local antes de compactar.", true);
+                    return;
+                }
                 let sel = self.panels[self.active].selection();
                 if sel.is_empty() {
                     return;
@@ -673,12 +672,18 @@ impl App {
                 });
             }
             Action::Extract => {
-                let Some(e) = self.panels[self.active].current().cloned() else { return };
-                if e.is_dir || jobs::archive_kind(&e.name).is_none() {
-                    self.message("Extrair", "Escolha um arquivo .zip, .tar, .tar.gz, .tgz, .tar.bz2 ou .tar.xz.", true);
+                if self.panels[self.active].is_remote() {
+                    self.message("Extrair", "Copie o arquivo para uma pasta local antes de extrair.", true);
                     return;
                 }
-                let dest = self.panels[self.active].path.join(jobs::archive_stem(&e.name));
+                let Some(e) = self.panels[self.active].current().cloned() else { return };
+                let format = jobs::archive_kind(&e.name);
+                if e.is_dir || format.is_none() {
+                    self.message("Extrair", "Escolha ZIP, JAR, RAR, 7Z, TAR, TAR.GZ, TAR.XZ, TAR.BZ2 ou GZIP.", true);
+                    return;
+                }
+                let mut dest = self.panels[self.active].path.clone();
+                if format != Some(jobs::ArchiveFormat::Gzip) { dest.push(jobs::archive_stem(&e.name)); }
                 let mode = if self.cfg.confirm_overwrite { Overwrite::Ask } else { Overwrite::All };
                 self.open_modal(Modal::Extract { archive: e.path.clone(), dest: dest.to_string_lossy().to_string(), mode });
             }
@@ -802,18 +807,81 @@ impl App {
         self.message("Somente leitura", "Arquivos compactados são somente leitura. Para alterar algo, copie (F5) para uma pasta local.", true);
     }
 
-    /// F3/Enter num membro do ZIP/RAR aberto no painel ativo.
+    fn load_archive(&mut self, work: impl FnOnce(&dyn Fn() -> std::io::Result<()>) -> Result<ArchiveResult, String> + Send + 'static) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = work(&|| {
+                if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    Err(std::io::Error::other("Leitura cancelada"))
+                } else { Ok(()) }
+            });
+            let _ = tx.send(result);
+        });
+        self.open_modal(Modal::ArchiveLoad { rx, cancel });
+    }
+
+    pub fn open_place(&mut self, side: usize, path: PathBuf) {
+        let panel = &self.panels[side];
+        if !panel.is_remote() {
+            let target = crate::panel::normalize(&panel.path.join(&path));
+            if let Some(file) = archive::containing_file(&target)
+                && jobs::archive_kind(&file.to_string_lossy()) != Some(jobs::ArchiveFormat::Zip)
+                && !panel.archive.as_ref().is_some_and(|a| a.file == file && !a.is_stale()) {
+                let file = file.to_path_buf();
+                self.load_archive(move |check| {
+                    let arc = archive::Archive::open_checked(&file, check)?;
+                    Ok(ArchiveResult::Folder(side, target, Arc::new(arc)))
+                });
+                return;
+            }
+        }
+        self.enter_place(side, path);
+    }
+
+    fn enter_place(&mut self, side: usize, path: PathBuf) {
+        let panel = &mut self.panels[side];
+        if panel.chdir(path) {
+            self.active = side;
+            if matches!(panel.mode, ListMode::QuickView | ListMode::Info) { panel.mode = ListMode::Full; }
+        } else {
+            let err = panel.error.take().unwrap_or_default();
+            self.message("Abrir pasta", err, true);
+        }
+    }
+
+    pub fn finish_archive_load(&mut self, result: Result<ArchiveResult, String>) {
+        match result {
+            Ok(ArchiveResult::Folder(side, path, arc)) => {
+                if arc.is_stale() || !arc.inner(&path).is_some_and(|i| arc.is_dir(&i)) {
+                    self.message("Abrir pasta", "O arquivo mudou ou a pasta não existe.", true);
+                    return;
+                }
+                self.panels[side].archive = Some(arc);
+                self.enter_place(side, path);
+            }
+            Ok(ArchiveResult::Preview(path, bytes, size)) => {
+                let truncated = size > bytes.len() as u64;
+                self.screen = Screen::Viewer(Box::new(Viewer::from_bytes(path, bytes, size, truncated)));
+            }
+            Err(e) => self.message("Arquivo compactado", e, true),
+        }
+    }
+
+    /// F3/Enter num membro do arquivo compactado aberto no painel ativo.
     pub fn view_archived(&mut self, path: &Path) {
         let Some(arc) = self.panels[self.active].archive.clone() else { return };
         let inner = arc.inner(path).unwrap_or_default();
         let size = arc.members.get(&inner).map_or(0, |m| m.size);
-        match arc.read_head(&inner, VIEW_MAX) {
-            Ok(bytes) => {
-                let truncated = size > bytes.len() as u64;
-                let v = Viewer::from_bytes(path.to_path_buf(), bytes, size, truncated);
-                self.screen = Screen::Viewer(Box::new(v));
-            }
-            Err(e) => self.message("Erro", format!("Não foi possível ler {}:\n{e}", path.display()), true),
+        let path = path.to_path_buf();
+        if jobs::archive_kind(&arc.file.to_string_lossy()) == Some(jobs::ArchiveFormat::Zip) {
+            self.finish_archive_load(arc.read_head(&inner, VIEW_MAX).map(|bytes| ArchiveResult::Preview(path, bytes, size)));
+        } else {
+            self.load_archive(move |check| {
+                let bytes = arc.read_head_checked(&inner, VIEW_MAX, check)?;
+                Ok(ArchiveResult::Preview(path, bytes, size))
+            });
         }
     }
 
@@ -924,10 +992,7 @@ impl App {
         } else if self.panels[self.active].is_remote() || self.panels[self.active].archive.is_some() {
             self.do_view();
         } else if archive::is_archive_name(&e.path) {
-            if !self.act().chdir(e.path.clone()) {
-                let err = self.act().error.take().unwrap_or_default();
-                self.message("Arquivo compactado", err, true);
-            }
+            self.open_place(self.active, e.path.clone());
         } else if let Err(err) = fsutil::open_default(&e.path) {
             self.message("Erro", format!("Não foi possível abrir: {err}"), true);
         }

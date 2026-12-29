@@ -2,6 +2,7 @@
 //! tamanhos de pastas e executar comandos. A interface acompanha o progresso.
 
 use crate::archive::Archive;
+pub use crate::archive::{ArchiveFormat, archive_kind, archive_stem};
 use crate::fsutil;
 use eframe::egui;
 use std::fs;
@@ -69,8 +70,8 @@ pub enum Control {
     Items,
     /// Sem pausa nem pular (apagar).
     Fixed,
-    /// `tar` externo: sem pausa, pular nem progresso.
-    Opaque,
+    /// Um fluxo contínuo não permite descartar uma entrada já iniciada.
+    Stream,
 }
 
 pub struct Job {
@@ -145,7 +146,7 @@ pub fn start_copy_move(kind: OpKind, sources: Vec<PathBuf>, dest: PathBuf, mode:
         let mut total_bytes = 0;
         let mut total_files = 0;
         for s in &sources {
-            count(s, &mut total_bytes, &mut total_files);
+            count(s, &mut total_bytes, &mut total_files, &cancel);
         }
         {
             let mut p = progress.lock().unwrap();
@@ -207,7 +208,7 @@ pub fn start_copy_move(kind: OpKind, sources: Vec<PathBuf>, dest: PathBuf, mode:
     job
 }
 
-/// Extrai itens de um ZIP/RAR aberto como pasta. `items` são caminhos virtuais;
+/// Extrai itens de um arquivo aberto como pasta. `items` são caminhos virtuais;
 /// `dest` segue a mesma regra da cópia comum.
 pub fn start_archive_copy(arc: Arc<Archive>, items: Vec<PathBuf>, dest: PathBuf, mode: Overwrite, ctx: egui::Context) -> Job {
     let (job, progress, cancel) = Job::new("Copiando");
@@ -234,22 +235,8 @@ pub fn start_archive_copy(arc: Arc<Archive>, items: Vec<PathBuf>, dest: PathBuf,
                 plan.push((name.clone(), root.clone(), rel));
             }
         }
-        {
-            let mut p = progress.lock().unwrap();
-            p.total_files = plan.iter().filter(|(n, ..)| !arc.members[n].is_dir).count() as u64;
-            p.total_bytes = plan.iter().filter(|(n, ..)| !arc.members[n].is_dir).map(|(n, ..)| arc.members[n].size).sum();
-            p.counting = false;
-        }
         let mut w = Worker { progress: progress.clone(), cancel: cancel.clone(), pause, skip, mode, ctx: ctx.clone() };
-        for (name, root, rel) in plan {
-            w.wait_pause();
-            if w.cancelled() {
-                break;
-            }
-            if let Err(e) = w.extract_member(&arc, &name, &root, &rel) {
-                w.err(format!("{name}: {e}"));
-            }
-        }
+        w.extract_plan(&arc, plan);
         progress.lock().unwrap().finished = true;
         ctx.request_repaint();
     });
@@ -286,12 +273,14 @@ fn remove_link_or_file(p: &Path) -> std::io::Result<()> {
     })
 }
 
-fn count(p: &Path, bytes: &mut u64, files: &mut u64) {
+fn count(p: &Path, bytes: &mut u64, files: &mut u64, cancel: &AtomicBool) {
+    if cancel.load(Ordering::Relaxed) { return; }
     let Ok(m) = fs::symlink_metadata(p) else { return };
     if m.is_dir() {
         if let Ok(rd) = fs::read_dir(p) {
             for it in rd.flatten() {
-                count(&it.path(), bytes, files);
+                if cancel.load(Ordering::Relaxed) { break; }
+                count(&it.path(), bytes, files, cancel);
             }
         }
     } else {
@@ -309,8 +298,15 @@ struct Worker {
     ctx: egui::Context,
 }
 
+fn checkpoint(pause: &AtomicBool, cancel: &AtomicBool) -> std::io::Result<()> {
+    while pause.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    if cancel.load(Ordering::Relaxed) { Err(std::io::Error::other("Operação cancelada")) } else { Ok(()) }
+}
+
 impl Worker {
-    fn err(&mut self, s: String) {
+    fn err(&self, s: String) {
         self.progress.lock().unwrap().errors.push(s);
     }
 
@@ -320,13 +316,11 @@ impl Worker {
 
     /// Espera enquanto estiver em pausa.
     fn wait_pause(&self) {
-        while self.pause.load(Ordering::Relaxed) && !self.cancelled() {
-            std::thread::sleep(std::time::Duration::from_millis(60));
-        }
+        let _ = self.checkpoint();
     }
 
     /// Copia um fluxo com progresso, pausa, pular e cancelar. Ok(false) = pulado/cancelado.
-    fn pump(&mut self, input: &mut dyn Read, output: &mut dyn Write, label_err: &Path) -> Result<bool, String> {
+    fn pump(&self, input: &mut dyn Read, output: &mut dyn Write, label_err: &Path) -> Result<bool, String> {
         let mut buf = vec![0u8; 1 << 20];
         loop {
             self.wait_pause();
@@ -411,14 +405,47 @@ impl Worker {
         }
     }
 
-    fn extract_member(&mut self, arc: &Archive, name: &str, root: &Path, rel: &Path) -> Result<(), String> {
+    fn checkpoint(&self) -> std::io::Result<()> {
+        checkpoint(&self.pause, &self.cancel)
+    }
+
+    fn extract_plan(&mut self, arc: &Archive, plan: Vec<(String, PathBuf, PathBuf)>) {
+        let mut files = std::collections::BTreeMap::new();
+        let mut total = 0u64;
+        for (name, root, rel) in plan {
+            if self.checkpoint().is_err() { return; }
+            let m = &arc.members[&name];
+            if m.is_link {
+                self.err(format!("{name}: link ou entrada especial ignorada"));
+            } else if m.is_dir {
+                if let Err(e) = make_dirs_inside(&root, &rel) { self.err(e); }
+            } else {
+                total = total.saturating_add(m.size);
+                files.insert(m.index, (name, root, rel));
+            }
+        }
+        {
+            let mut p = self.progress.lock().unwrap();
+            p.total_files = files.len() as u64;
+            p.total_bytes = total;
+            p.counting = false;
+        }
+        let (pause, cancel) = (self.pause.clone(), self.cancel.clone());
+        let check = || checkpoint(&pause, &cancel);
+        let result = arc.visit(files.keys().copied().collect(), &check, |i, input| {
+            let (name, root, rel) = &files[&i];
+            if let Err(e) = self.extract_member(arc, name, root, rel, input) && !self.cancelled() {
+                self.err(format!("{name}: {e}"));
+            }
+            check()
+        });
+        if let Err(e) = result && !self.cancelled() {
+            self.err(e.to_string());
+        }
+    }
+
+    fn extract_member(&mut self, arc: &Archive, name: &str, root: &Path, rel: &Path, input: &mut dyn Read) -> Result<(), String> {
         let m = &arc.members[name];
-        if m.is_link {
-            return Err("link ignorado".into());
-        }
-        if m.is_dir {
-            return make_dirs_inside(root, rel).map(|_| ());
-        }
         let file_name = rel.file_name().ok_or("caminho inseguro")?;
         let dir = make_dirs_inside(root, rel.parent().unwrap_or(Path::new("")))?;
         let out = dir.join(file_name);
@@ -447,18 +474,16 @@ impl Worker {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let tmp = dir.join(format!(".mrc-{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
         let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let result = arc.with_reader(name, |input| {
+        let result = (|| -> Result<bool, String> {
             // nunca grava além do tamanho declarado no índice
             let done = self.pump(&mut input.take(m.size.saturating_add(1)), &mut output, &out)?;
             if done && output.metadata().map_err(|e| e.to_string())?.len() != m.size {
                 return Err("tamanho diferente do índice (arquivo corrompido?)".into());
             }
-            Ok(done)
-        });
-        if matches!(result, Ok(true)) {
-            if let Some(t) = m.modified {
-                let _ = output.set_modified(t);
-            }
+            Ok(done && !self.cancelled())
+        })();
+        if matches!(result, Ok(true)) && let Some(t) = m.modified {
+            let _ = output.set_modified(t);
         }
         drop(output);
         let done = match result {
@@ -593,9 +618,10 @@ impl Worker {
     }
 
     fn move_any(&mut self, src: &Path, dst: &Path) {
-        if self.cancelled() {
-            return;
-        }
+        let mut bytes = 0;
+        let mut files = 0;
+        count(src, &mut bytes, &mut files, &self.cancel);
+        if self.cancelled() { return; }
         if let Ok(dmeta) = fs::symlink_metadata(dst) {
             let src_dir = fs::symlink_metadata(src).map(|m| m.is_dir()).unwrap_or(false);
             let dst_dir = dmeta.is_dir();
@@ -623,9 +649,6 @@ impl Worker {
                 return;
             }
         }
-        let mut bytes = 0;
-        let mut files = 0;
-        count(src, &mut bytes, &mut files);
         self.progress.lock().unwrap().current = src.display().to_string();
         match fs::rename(src, dst) {
             Ok(_) => {
@@ -834,52 +857,14 @@ pub fn start_command(cmd: String, dir: PathBuf, ctx: egui::Context) -> CmdJob {
 // ---------------------------------------------------------------------------
 // Compactar / extrair
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ArchiveFormat {
-    Zip,
-    TarGz,
-}
-
-impl ArchiveFormat {
-    pub fn ext(self) -> &'static str {
-        match self {
-            ArchiveFormat::Zip => ".zip",
-            ArchiveFormat::TarGz => ".tar.gz",
-        }
-    }
-}
-
-/// Tipo de arquivo compactado que sabemos extrair.
-pub fn archive_kind(name: &str) -> Option<&'static str> {
-    let l = name.to_lowercase();
-    if l.ends_with(".zip") || l.ends_with(".jar") {
-        Some("zip")
-    } else if [".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tbz2", ".tar.xz", ".txz"].iter().any(|e| l.ends_with(e)) {
-        Some("tar")
-    } else {
-        None
-    }
-}
-
-/// Nome sem as extensões de arquivo compactado.
-pub fn archive_stem(name: &str) -> String {
-    let l = name.to_lowercase();
-    for e in [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".tbz", ".txz", ".tar", ".zip", ".jar"] {
-        if l.ends_with(e) {
-            return name[..name.len() - e.len()].to_string();
-        }
-    }
-    name.to_string()
-}
-
 fn zip_name(rel: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/")
 }
 
 pub fn start_compress(sources: Vec<PathBuf>, archive: PathBuf, format: ArchiveFormat, ctx: egui::Context) -> Job {
     let (mut job, progress, cancel) = Job::new("Compactando");
-    if format == ArchiveFormat::TarGz {
-        job.control = Control::Opaque;
+    if format != ArchiveFormat::Zip {
+        job.control = Control::Stream;
     }
     let (pause, skip) = (job.pause.clone(), job.skip.clone());
     std::thread::spawn(move || {
@@ -887,7 +872,7 @@ pub fn start_compress(sources: Vec<PathBuf>, archive: PathBuf, format: ArchiveFo
         let mut total_bytes = 0;
         let mut total_files = 0;
         for s in &sources {
-            count(s, &mut total_bytes, &mut total_files);
+            count(s, &mut total_bytes, &mut total_files, &cancel);
         }
         {
             let mut p = progress.lock().unwrap();
@@ -896,32 +881,9 @@ pub fn start_compress(sources: Vec<PathBuf>, archive: PathBuf, format: ArchiveFo
             p.counting = false;
             p.dest = archive.display().to_string();
         }
-        let mut w = Worker { progress: progress.clone(), cancel: cancel.clone(), pause, skip, mode: Overwrite::All, ctx: ctx.clone() };
-        let result = match format {
-            ArchiveFormat::Zip => zip_write(&mut w, &sources, &base, &archive),
-            ArchiveFormat::TarGz => {
-                let mut c = fsutil::command("tar");
-                c.arg("-czf").arg(&archive).arg("-C").arg(&base);
-                for s in &sources {
-                    c.arg(s.file_name().unwrap_or_default());
-                }
-                match c.output() {
-                    Ok(o) if o.status.success() => {
-                        let mut p = progress.lock().unwrap();
-                        p.done_bytes = p.total_bytes;
-                        p.done_files = p.total_files;
-                        Ok(())
-                    }
-                    Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                    Err(e) => Err(format!("não foi possível executar tar: {e}")),
-                }
-            }
-        };
-        if let Err(e) = result {
+        let w = Worker { progress: progress.clone(), cancel, pause, skip, mode: Overwrite::All, ctx: ctx.clone() };
+        if let Err(e) = compression::write(&w, &sources, &base, &archive, format) && !w.cancelled() {
             w.err(e);
-        }
-        if cancel.load(Ordering::Relaxed) {
-            let _ = fs::remove_file(&archive);
         }
         progress.lock().unwrap().finished = true;
         ctx.request_repaint();
@@ -929,181 +891,29 @@ pub fn start_compress(sources: Vec<PathBuf>, archive: PathBuf, format: ArchiveFo
     job
 }
 
-fn zip_write(w: &mut Worker, sources: &[PathBuf], base: &Path, archive: &Path) -> Result<(), String> {
-    let file = fs::File::create(archive).map_err(|e| format!("{}: {}", archive.display(), e))?;
-    let mut zw = zip::ZipWriter::new(file);
-    let mut stack: Vec<PathBuf> = sources.iter().rev().cloned().collect();
-    while let Some(path) = stack.pop() {
-        if w.cancelled() {
-            break;
-        }
-        if path == archive {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
-        let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-        let name = zip_name(&rel);
-        #[allow(unused_mut)]
-        let mut opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .large_file(meta.len() > u32::MAX as u64);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            opts = opts.unix_permissions(meta.permissions().mode() & 0o7777);
-        }
-        if meta.file_type().is_symlink() {
-            if let Ok(target) = fs::read_link(&path) {
-                zw.add_symlink(name, target.to_string_lossy(), opts).map_err(|e| e.to_string())?;
-            }
-            w.progress.lock().unwrap().done_files += 1;
-            continue;
-        }
-        if meta.is_dir() {
-            zw.add_directory(format!("{name}/"), opts).map_err(|e| e.to_string())?;
-            if let Ok(rd) = fs::read_dir(&path) {
-                let mut kids: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-                kids.sort();
-                stack.extend(kids.into_iter().rev());
-            }
-            continue;
-        }
-        {
-            let mut p = w.progress.lock().unwrap();
-            p.current = path.display().to_string();
-            p.file_done = 0;
-            p.file_total = meta.len();
-        }
-        let mut input = match fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) => {
-                w.err(format!("{}: {}", path.display(), e));
-                continue;
-            }
-        };
-        zw.start_file(name, opts).map_err(|e| e.to_string())?;
-        match w.pump(&mut input, &mut zw, &path) {
-            Ok(true) => {}
-            // pulado: não deixa uma entrada truncada no zip
-            Ok(false) => zw.abort_file().map_err(|e| e.to_string())?,
-            Err(e) => w.err(e),
-        }
-        w.progress.lock().unwrap().done_files += 1;
-    }
-    zw.finish().map_err(|e| e.to_string())?;
-    Ok(())
-}
+mod compression;
 
 pub fn start_extract(archive: PathBuf, dest: PathBuf, mode: Overwrite, ctx: egui::Context) -> Job {
-    let (mut job, progress, cancel) = Job::new("Extraindo");
-    if archive_kind(&archive.file_name().unwrap_or_default().to_string_lossy()) != Some("zip") {
-        job.control = Control::Opaque;
-    }
+    let (job, progress, cancel) = Job::new("Extraindo");
     let (pause, skip) = (job.pause.clone(), job.skip.clone());
     std::thread::spawn(move || {
         let mut w = Worker { progress: progress.clone(), cancel: cancel.clone(), pause, skip, mode, ctx: ctx.clone() };
-        if let Err(e) = fs::create_dir_all(&dest) {
-            w.err(format!("{}: {}", dest.display(), e));
-        } else {
-            let name = archive.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let r = if archive_kind(&name) == Some("zip") {
-                zip_extract(&mut w, &archive, &dest)
-            } else {
-                {
-                    let mut p = progress.lock().unwrap();
-                    p.counting = false;
-                    p.current = archive.display().to_string();
-                    p.dest = dest.display().to_string();
+        progress.lock().unwrap().current = archive.display().to_string();
+        match Archive::open_checked(&archive, &|| w.checkpoint()) {
+            Ok(arc) => {
+                if arc.rejected > 0 {
+                    w.err(format!("Entradas ignoradas por caminho inválido: {}", arc.rejected));
                 }
-                match fsutil::command("tar").arg("-xf").arg(&archive).arg("-C").arg(&dest).output() {
-                    Ok(o) if o.status.success() => Ok(()),
-                    Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                    Err(e) => Err(format!("não foi possível executar tar: {e}")),
-                }
-            };
-            if let Err(e) = r {
-                w.err(e);
+                let plan = arc.members.keys().map(|name| (name.clone(), dest.clone(), PathBuf::from(name))).collect();
+                w.extract_plan(&arc, plan);
             }
+            Err(e) if !w.cancelled() => w.err(e),
+            Err(_) => {}
         }
         progress.lock().unwrap().finished = true;
         ctx.request_repaint();
     });
     job
-}
-
-fn zip_extract(w: &mut Worker, archive: &Path, dest: &Path) -> Result<(), String> {
-    let f = fs::File::open(archive).map_err(|e| format!("{}: {}", archive.display(), e))?;
-    let mut ar = zip::ZipArchive::new(f).map_err(|e| format!("{}: {}", archive.display(), e))?;
-    {
-        let mut total = 0u64;
-        for i in 0..ar.len() {
-            if let Ok(e) = ar.by_index(i) {
-                total += e.size();
-            }
-        }
-        let mut p = w.progress.lock().unwrap();
-        p.total_bytes = total;
-        p.total_files = ar.len() as u64;
-        p.counting = false;
-    }
-    for i in 0..ar.len() {
-        if w.cancelled() {
-            break;
-        }
-        let mut entry = ar.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel) = entry.enclosed_name() else {
-            w.err(format!("{}: caminho inválido, ignorado", entry.name().unwrap_or_default()));
-            continue;
-        };
-        let out = dest.join(rel);
-        if entry.is_dir() {
-            let _ = fs::create_dir_all(&out);
-            w.progress.lock().unwrap().done_files += 1;
-            continue;
-        }
-        if let Some(parent) = out.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if fs::symlink_metadata(&out).is_ok() && !w.may_overwrite(archive, &out) {
-            let mut p = w.progress.lock().unwrap();
-            p.done_bytes += entry.size();
-            p.done_files += 1;
-            continue;
-        }
-        {
-            let mut p = w.progress.lock().unwrap();
-            p.current = entry.name().unwrap_or_default().to_string();
-            p.dest = out.display().to_string();
-            p.file_done = 0;
-            p.file_total = entry.size();
-        }
-        let mut output = match fs::File::create(&out) {
-            Ok(f) => f,
-            Err(e) => {
-                w.err(format!("{}: {}", out.display(), e));
-                continue;
-            }
-        };
-        match w.pump(&mut entry, &mut output, &out) {
-            Ok(true) => {}
-            Ok(false) => {
-                drop(output);
-                let _ = fs::remove_file(&out);
-                continue;
-            }
-            Err(e) => {
-                w.err(e);
-                continue;
-            }
-        }
-        #[cfg(unix)]
-        if let Some(mode) = entry.unix_mode() {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o7777));
-        }
-        w.progress.lock().unwrap().done_files += 1;
-    }
-    Ok(())
 }
 
 

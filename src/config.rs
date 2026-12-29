@@ -127,9 +127,9 @@ pub fn default_user_menu() -> Vec<UserMenuItem> {
     }
     #[cfg(not(windows))]
     {
-        v.push(item("c", "Compactar selecionados (tar.gz)", "tar czf arquivo.tar.gz %s"));
-        v.push(item("z", "Compactar selecionados (zip)", "zip -r arquivo.zip %s"));
-        v.push(item("x", "Extrair arquivo compactado", "case %f in *.zip) unzip -o %f;; *) tar xf %f;; esac"));
+        v.push(item("c", "Compactar selecionados (tar.gz)", ":tar.gz"));
+        v.push(item("z", "Compactar selecionados (zip)", ":zip"));
+        v.push(item("x", "Extrair arquivo compactado", ":extrair"));
         v.push(item("u", "Uso de disco dos selecionados", "du -sh %s"));
         v.push(item("l", "Contar linhas do arquivo", "wc -l %f"));
         v.push(item("g", "Git: status da pasta", "git status"));
@@ -155,6 +155,16 @@ impl Config {
     }
 
     fn migrate_ui(mut self) -> Self {
+        // Migra só os comandos originais do F2; preserva os personalizados.
+        for item in &mut self.user_menu {
+            let replacement = match item.command.as_str() {
+                "tar czf arquivo.tar.gz %s" => ":tar.gz",
+                "zip -r arquivo.zip %s" => ":zip",
+                "case %f in *.zip) unzip -o %f;; *) tar xf %f;; esac" => ":extrair",
+                _ => continue,
+            };
+            item.command = replacement.into();
+        }
         // Só troca o antigo padrão. Uma escolha salva na versão 4 ou posterior prevalece.
         if self.ui_version < UI_VERSION {
             if self.theme == ThemeKind::Native {

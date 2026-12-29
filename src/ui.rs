@@ -161,7 +161,7 @@ impl App {
                 it("Link simbólico", "Ctrl+X S", Action::Symlink),
                 it("Copiar caminho", cmd!("C"), Action::CopyPath),
                 MenuItem::Sep,
-                it("Compactar em ZIP...", "Ctrl+Z", Action::Compress),
+                it("Compactar...", "Ctrl+Z", Action::Compress),
                 it("Extrair arquivo compactado...", "Ctrl+Shift+Z", Action::Extract),
                 MenuItem::Sep,
                 it("Marcar / desmarcar", "Insert", Action::ToggleMark),

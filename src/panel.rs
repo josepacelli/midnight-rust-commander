@@ -70,7 +70,7 @@ pub struct Panel {
     pub space: Option<(u64, u64)>,
     pub ssh: Option<Arc<SshSession>>,
     pub local_fallback: PathBuf,
-    /// ZIP/RAR aberto como pasta; `path` fica sendo "arquivo.zip/subpasta".
+    /// Compactado aberto como pasta; `path` fica sendo "arquivo.zip/subpasta".
     pub archive: Option<Arc<Archive>>,
 }
 
@@ -394,7 +394,7 @@ impl Panel {
         let file = archive::containing_file(path).ok_or_else(not_dir)?;
         let arc = match &self.archive {
             Some(a) if a.file == file && !a.is_stale() => a.clone(),
-            _ => Arc::new(Archive::open(file).map_err(|e| format!("{}: {e}", file.display()))?),
+            _ => Arc::new(Archive::open(file)?),
         };
         if arc.inner(path).is_some_and(|i| arc.is_dir(&i)) { Ok(arc) } else { Err(not_dir()) }
     }
