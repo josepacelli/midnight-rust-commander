@@ -8,5 +8,5 @@ docker build -q -t mrc-wixl:trixie "$root/packaging/windows"
 for arch in "$@"; do
   docker run --rm -v "$root/packaging:/pkg:ro" -v "$root/packaging/output:/out" \
     mrc-wixl:trixie bash /pkg/windows/package.sh "$arch" "$version" \
-    "/out/bin-$arch/midnight-rust-commander.exe" /out
+    "/out/bin-$arch/midnight-rust-commander.exe" /out wixl
 done

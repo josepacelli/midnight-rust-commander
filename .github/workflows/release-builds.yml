@@ -104,7 +104,7 @@ jobs:
             target=aarch64-pc-windows-msvc
             if [[ $arch == x64 ]]; then target=x86_64-pc-windows-msvc; fi
             cargo build --release --locked --target "$target"
-            bash packaging/windows/package.sh "$arch" "$version" "target/$target/release/midnight-rust-commander.exe" dist
+            bash packaging/windows/package.sh "$arch" "$version" "target/$target/release/midnight-rust-commander.exe" dist wix
           done
       - name: Instalar, executar e desinstalar os dois MSI
         shell: pwsh

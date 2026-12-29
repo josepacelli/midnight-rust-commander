@@ -13,14 +13,14 @@ cd "$stage"
 cp "$exe" midnight-rust-commander.exe
 bash "$dir/../7zip.sh" "$arch" "$stage"
 cp "$dir/installer.wxs" .
-if [[ $OSTYPE == msys* ]]; then
-  7z a -tzip "$base.zip" midnight-rust-commander.exe 7z.exe 7z.dll 7zip-license.txt
+7z a -tzip "$base.zip" midnight-rust-commander.exe 7z.exe 7z.dll 7zip-license.txt
+if [[ $5 == wix ]]; then
   candle.exe -nologo -arch "$arch" -dVersion="$version" installer.wxs
   light.exe -nologo -out "$base.msi" installer.wixobj
   mv "$base.zip" "$base.msi" "$out/"
   exit 0
 fi
-zip -q "$base.zip" midnight-rust-commander.exe 7z.exe 7z.dll 7zip-license.txt
+[[ $5 == wixl ]] || exit 2
 wixl -a x64 -D Version="$version" -o "$base.msi" installer.wxs
 # wixl 0.106 só conhece x64 para componentes de 64 bits. O MSI não usa ações nativas.
 if [[ $arch == arm64 ]]; then
