@@ -646,8 +646,14 @@ fn menu_superior_e_ctrl_x() {
             frame(&mut app, vec![egui::Event::ModifiersChanged(ctrl), egui::Event::Cut]);
             assert!(app.pending_ctrl_x, "{theme:?}");
             frame(&mut app, vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE), key(egui::Key::D)]);
-            assert!(app.panels[0].marked.contains("so_aqui.txt"), "{theme:?}");
+        } else {
+            app.run_action(&ctx, crate::app::Action::Compare);
         }
+        assert!(app.panels[0].marked.contains("so_aqui.txt"), "{theme:?}");
+        assert!(matches!(app.modal, crate::app::Modal::Message { .. }));
+        frame(&mut app, vec![key(egui::Key::Enter)]);
+        assert!(app.modal.is_none(), "{theme:?}");
+        frame(&mut app, vec![]);
 
         // O botão do painel inativo deve abrir o diálogo para aquele lado.
         let mut click_header = |app: &mut App, id: &str, idx: usize| {
